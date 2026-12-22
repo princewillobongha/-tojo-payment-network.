@@ -545,7 +545,11 @@ contract TOJOEscrowTest is Test {
         escrow.markDelivered(id);
     }
 
-    function testPrimaryRecusalAllowsBackupToActImmediately() public {
+    function testRecusalRequiresMutuallyApprovedReplacementPanel() public {
+        address newPrimary = address(0x1111);
+        address newBackup = address(0x2222);
+        registry.registerArbitrator(newPrimary, keccak256("replacement primary"));
+        registry.registerArbitrator(newBackup, keccak256("replacement backup"));
         uint256 id = _create();
         vm.prank(seller);
         escrow.markDelivered(id);
@@ -554,8 +558,14 @@ contract TOJOEscrowTest is Test {
         vm.prank(arbitrator);
         escrow.recuse(id);
         vm.prank(backupArbitrator);
+        vm.expectRevert(TOJOEscrow.ArbitratorNotEligible.selector);
         escrow.submitDecision(id, false);
-        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+        vm.prank(buyer);
+        escrow.approveReplacement(id, newPrimary, newBackup);
+        vm.prank(seller);
+        escrow.approveReplacement(id, newPrimary, newBackup);
+        vm.prank(newPrimary);
+        escrow.submitDecision(id, false);
         vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
         escrow.finalizeDecision(id);
         assertEq(token.balanceOf(buyer), AMOUNT * 5);
