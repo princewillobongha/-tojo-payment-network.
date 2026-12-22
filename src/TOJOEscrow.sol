@@ -115,8 +115,10 @@ contract TOJOEscrow is ReentrancyGuard {
     function openDispute(uint256 escrowId) external {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer && msg.sender != e.seller) revert Unauthorized();
-        if (e.status != Status.Delivered || !e.sellerDelivered) revert InvalidStatus();
-        if (msg.sender == e.buyer && block.timestamp > uint256(e.deliveredAt) + e.reviewPeriod) {
+        if (e.status != Status.Funded && e.status != Status.Delivered) revert InvalidStatus();
+        if (!e.buyerReceived && !e.sellerDelivered) revert InvalidStatus();
+        if (e.sellerDelivered && msg.sender == e.buyer &&
+            block.timestamp > uint256(e.deliveredAt) + e.reviewPeriod) {
             revert ReviewPeriodExpired();
         }
         e.status = Status.Disputed;
@@ -127,7 +129,7 @@ contract TOJOEscrow is ReentrancyGuard {
     function refundAfterDeadline(uint256 escrowId) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer) revert Unauthorized();
-        if (e.status != Status.Funded || e.sellerDelivered) revert InvalidStatus();
+        if (e.status != Status.Funded || e.sellerDelivered || e.buyerReceived) revert InvalidStatus();
         if (block.timestamp <= e.deliveryDeadline) revert DeadlinePassed();
         e.status = Status.Refunded;
         e.token.safeTransfer(e.buyer, e.amount);
