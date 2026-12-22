@@ -24,6 +24,7 @@ Solidity 0.8.24, OpenZeppelin Contracts, Foundry, Base Sepolia for early testing
 Install Foundry and OpenZeppelin Contracts, then run:
 
     forge install OpenZeppelin/openzeppelin-contracts
+    forge install foundry-rs/forge-std
     forge test
     forge build
 
