@@ -16,6 +16,7 @@ contract TOJOEscrow is ReentrancyGuard {
     uint64 public constant APPEAL_PERIOD = 3 days;
     uint16 public constant APPEAL_BOND_BPS = 200; // 2% of the escrow amount
     ITOJOArbitratorRegistry public immutable arbitratorRegistry;
+    IERC20 public immutable supportedToken;
 
     enum Status { Proposed, Accepted, Funded, Delivered, Disputed, DecisionPending, Released, Refunded, Cancelled }
 
@@ -54,6 +55,7 @@ contract TOJOEscrow is ReentrancyGuard {
     mapping(uint256 => Escrow) private escrows;
 
     error InvalidAddress();
+    error UnsupportedToken();
     error InvalidAmount();
     error InvalidDeadline();
     error InvalidReviewPeriod();
@@ -92,9 +94,10 @@ contract TOJOEscrow is ReentrancyGuard {
     event EscrowRefunded(uint256 indexed escrowId, address indexed recipient, uint256 amount);
     event DisputeResolved(uint256 indexed escrowId, address indexed resolver, bool releaseToSeller);
 
-    constructor(ITOJOArbitratorRegistry registry_) {
-        if (address(registry_) == address(0)) revert InvalidAddress();
+    constructor(ITOJOArbitratorRegistry registry_, IERC20 supportedToken_) {
+        if (address(registry_) == address(0) || address(supportedToken_) == address(0)) revert InvalidAddress();
         arbitratorRegistry = registry_;
+        supportedToken = supportedToken_;
     }
 
     function proposeEscrow(
@@ -103,6 +106,7 @@ contract TOJOEscrow is ReentrancyGuard {
     ) external returns (uint256 escrowId) {
         if (seller == address(0) || arbitrator == address(0) || backupArbitrator == address(0) || address(token) == address(0)) revert InvalidAddress();
         if (seller == msg.sender || arbitrator == msg.sender || backupArbitrator == msg.sender || arbitrator == seller || backupArbitrator == seller || arbitrator == backupArbitrator) revert InvalidAddress();
+        if (address(token) != address(supportedToken)) revert UnsupportedToken();
         if (amount == 0) revert InvalidAmount();
         if (deliveryDeadline <= block.timestamp || proposalExpiry <= block.timestamp || proposalExpiry >= deliveryDeadline) revert InvalidDeadline();
         if (reviewPeriod == 0) revert InvalidReviewPeriod();
