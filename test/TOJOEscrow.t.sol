@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {TOJOEscrow} from "../src/TOJOEscrow.sol";
+import {TOJOArbitratorRegistry} from "../src/TOJOArbitratorRegistry.sol";
 
 contract MockUSDC is ERC20 {
     constructor() ERC20("Mock USDC", "mUSDC") {}
@@ -13,6 +14,7 @@ contract MockUSDC is ERC20 {
 
 contract TOJOEscrowTest is Test {
     TOJOEscrow internal escrow;
+    TOJOArbitratorRegistry internal registry;
     MockUSDC internal token;
     address internal buyer = address(0xB0B);
     address internal seller = address(0x515);
@@ -21,7 +23,10 @@ contract TOJOEscrowTest is Test {
     uint256 internal constant AMOUNT = 100e6;
 
     function setUp() public {
-        escrow = new TOJOEscrow();
+        registry = new TOJOArbitratorRegistry(address(this));
+        registry.registerArbitrator(arbitrator, keccak256("primary profile"));
+        registry.registerArbitrator(backupArbitrator, keccak256("backup profile"));
+        escrow = new TOJOEscrow(registry);
         token = new MockUSDC();
         token.mint(buyer, AMOUNT * 5);
         vm.prank(buyer);
@@ -111,6 +116,77 @@ contract TOJOEscrowTest is Test {
         escrow.fundEscrow(id);
         assertEq(escrow.getEscrow(id).arbitrator, arbitrator);
         assertEq(escrow.getEscrow(id).backupArbitrator, backupArbitrator);
+    }
+
+    function testUnregisteredArbitratorCannotBeProposed() public {
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.ArbitratorNotApproved.selector);
+        escrow.proposeEscrow(
+            seller, address(0x1234), backupArbitrator, token, AMOUNT,
+            uint64(block.timestamp + 7 days), 2 days, uint64(block.timestamp + 1 days)
+        );
+    }
+
+    function testBothArbitratorsMustBeRegistered() public {
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.ArbitratorNotApproved.selector);
+        escrow.proposeEscrow(
+            seller, arbitrator, address(0x1234), token, AMOUNT,
+            uint64(block.timestamp + 7 days), 2 days, uint64(block.timestamp + 1 days)
+        );
+    }
+
+    function testSuspendedArbitratorCannotBeUsedForNewProposal() public {
+        registry.suspendArbitrator(arbitrator, keccak256("complaint review"));
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.ArbitratorNotApproved.selector);
+        escrow.proposeEscrow(
+            seller, arbitrator, backupArbitrator, token, AMOUNT,
+            uint64(block.timestamp + 7 days), 2 days, uint64(block.timestamp + 1 days)
+        );
+    }
+
+    function testSuspensionBeforeSellerAcceptanceBlocksFundingFlow() public {
+        uint256 id = _propose();
+        registry.suspendArbitrator(arbitrator, keccak256("conflict disclosed"));
+        vm.prank(seller);
+        vm.expectRevert(TOJOEscrow.ArbitratorNotApproved.selector);
+        escrow.acceptEscrow(id);
+    }
+
+    function testSuspensionAfterFundingDoesNotDisableExistingDisputeResolution() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        registry.suspendArbitrator(arbitrator, keccak256("later complaint"));
+        vm.prank(arbitrator);
+        escrow.resolveDispute(id, false);
+        assertEq(token.balanceOf(buyer), AMOUNT * 5);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
+    }
+
+    function testRegistryOwnershipTransferRequiresAcceptance() public {
+        address nextOwner = address(0x777);
+        registry.transferOwnership(nextOwner);
+        vm.prank(address(0x888));
+        vm.expectRevert(TOJOArbitratorRegistry.NotPendingOwner.selector);
+        registry.acceptOwnership();
+        vm.prank(nextOwner);
+        registry.acceptOwnership();
+        assertEq(registry.owner(), nextOwner);
+    }
+
+    function testOnlyRegistryOwnerCanRegisterArbitrators() public {
+        vm.prank(address(0x999));
+        vm.expectRevert(TOJOArbitratorRegistry.Unauthorized.selector);
+        registry.registerArbitrator(address(0x444), keccak256("profile"));
+    }
+
+    function testCannotRegisterArbitratorWithEmptyProfileHash() public {
+        vm.expectRevert(TOJOArbitratorRegistry.InvalidProfileHash.selector);
+        registry.registerArbitrator(address(0x444), bytes32(0));
     }
 
     function testCreateEscrowLocksExactAmount() public {
