@@ -2,7 +2,18 @@
 
 ## Initial milestone
 
-The first milestone is a non-custodial ERC-20 escrow prototype on Base Sepolia. Buyer approves and funds an escrow; seller marks delivery; buyer confirms, disputes, or allows the review window to expire. If seller does not mark delivery by the deadline, buyer can reclaim funds.
+The first milestone is a non-custodial ERC-20 escrow prototype on Base Sepolia. The buyer funds the escrow. The buyer's "Product Received" confirmation and the seller's "Order Delivered" confirmation are independent and may arrive in either order. Funds are released to the seller only after both on-chain confirmations are recorded.
+
+If only one party confirms, funds remain in the contract. If the seller does not mark delivery by the delivery deadline, the buyer can reclaim the funds, provided the escrow has not entered delivery/dispute resolution. The buyer may open a dispute during the review period after seller delivery is marked. If the buyer remains silent beyond that period, the seller can escalate to the named arbitrator; there is no automatic release.
+
+## Mutual confirmation state
+
+- Buyer confirms receipt first: funds remain locked until seller marks delivery.
+- Seller marks delivery first: funds remain locked until buyer confirms receipt.
+- Both confirm: the contract releases payment to the seller.
+- A dispute is opened: funds remain locked until the arbitrator resolves it.
+- Seller misses delivery deadline: buyer may reclaim funds.
+- Buyer does not respond during review period: seller may escalate to arbitration; silence never triggers automatic payment release.
 
 ## Planned modules
 
@@ -14,7 +25,7 @@ The first milestone is a non-custodial ERC-20 escrow prototype on Base Sepolia. 
 
 ## Trust boundaries
 
-Wallets sign transactions; TOJO must never collect seed phrases or private keys. Contracts enforce on-chain balances and state transitions. Seller delivery declarations and off-chain dispute evidence are not independently verified by the chain. A database may index events and store metadata, but is not the source of truth for settlement. Arbitrators are trusted parties in this prototype.
+Wallets sign transactions; TOJO must never collect seed phrases or private keys. Contracts enforce on-chain balances and state transitions. Seller delivery declarations and buyer receipt confirmations are on-chain statements by those parties, not independent proof of physical delivery. A database may index events and store metadata, but is not the source of truth for settlement. Arbitrators are trusted parties in this prototype.
 
 ## Asset strategy
 
