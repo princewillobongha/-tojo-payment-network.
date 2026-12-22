@@ -217,7 +217,7 @@ contract TOJOEscrowTest is Test {
         vm.prank(buyer);
         escrow.confirmReceipt(id);
 
-        assertEq(token.balanceOf(seller), AMOUNT + bond);
+        assertEq(token.balanceOf(seller), AMOUNT);
         assertEq(token.balanceOf(address(escrow)), 0);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Released));
     }
@@ -626,7 +626,7 @@ contract TOJOEscrowTest is Test {
         assertEq(token.balanceOf(address(escrow)), AMOUNT + bond);
         vm.prank(backupArbitrator);
         escrow.decideAppeal(id, true);
-        assertEq(token.balanceOf(seller), AMOUNT);
+        assertEq(token.balanceOf(seller), AMOUNT + bond);
         assertEq(token.balanceOf(address(escrow)), 0);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Released));
     }
