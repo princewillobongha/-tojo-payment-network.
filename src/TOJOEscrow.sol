@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ITOJOArbitratorRegistry} from "./interfaces/ITOJOArbitratorRegistry.sol";
 
 /// @title TOJOEscrow
 /// @notice Experimental non-custodial ERC-20 escrow with seller-approved arbitrators.
@@ -12,6 +13,7 @@ contract TOJOEscrow is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint64 public constant BACKUP_ARBITRATION_DELAY = 7 days;
+    ITOJOArbitratorRegistry public immutable arbitratorRegistry;
 
     enum Status { Proposed, Accepted, Funded, Delivered, Disputed, Released, Refunded, Cancelled }
 
@@ -49,6 +51,7 @@ contract TOJOEscrow is ReentrancyGuard {
     error ReviewPeriodActive();
     error EmptyEvidence();
     error BackupArbitrationNotReady();
+    error ArbitratorNotApproved();
 
     event EscrowProposed(uint256 indexed escrowId, address indexed buyer, address indexed seller, address arbitrator, address backupArbitrator, address token, uint256 amount, uint64 proposalExpiry);
     event EscrowAccepted(uint256 indexed escrowId, address indexed seller);
@@ -61,6 +64,11 @@ contract TOJOEscrow is ReentrancyGuard {
     event EscrowReleased(uint256 indexed escrowId, address indexed recipient, uint256 amount);
     event EscrowRefunded(uint256 indexed escrowId, address indexed recipient, uint256 amount);
     event DisputeResolved(uint256 indexed escrowId, address indexed resolver, bool releaseToSeller);
+
+    constructor(ITOJOArbitratorRegistry registry_) {
+        if (address(registry_) == address(0)) revert InvalidAddress();
+        arbitratorRegistry = registry_;
+    }
 
     /// @notice Buyer proposes exact terms and arbitrators. No funds move at this stage.
     /// @dev Seller must accept these exact terms before the buyer can fund the escrow.
@@ -87,6 +95,9 @@ contract TOJOEscrow is ReentrancyGuard {
         if (deliveryDeadline <= block.timestamp || proposalExpiry <= block.timestamp ||
             proposalExpiry >= deliveryDeadline) revert InvalidDeadline();
         if (reviewPeriod == 0) revert InvalidReviewPeriod();
+        if (!arbitratorRegistry.isActive(arbitrator) || !arbitratorRegistry.isActive(backupArbitrator)) {
+            revert ArbitratorNotApproved();
+        }
 
         escrowId = nextEscrowId++;
         escrows[escrowId] = Escrow({
@@ -117,6 +128,9 @@ contract TOJOEscrow is ReentrancyGuard {
         if (msg.sender != e.seller) revert Unauthorized();
         if (e.status != Status.Proposed) revert InvalidStatus();
         if (block.timestamp > e.proposalExpiry) revert DeadlinePassed();
+        if (!arbitratorRegistry.isActive(e.arbitrator) || !arbitratorRegistry.isActive(e.backupArbitrator)) {
+            revert ArbitratorNotApproved();
+        }
         e.status = Status.Accepted;
         emit EscrowAccepted(escrowId, msg.sender);
     }
@@ -127,6 +141,9 @@ contract TOJOEscrow is ReentrancyGuard {
         if (msg.sender != e.buyer) revert Unauthorized();
         if (e.status != Status.Accepted) revert InvalidStatus();
         if (block.timestamp > e.proposalExpiry) revert DeadlinePassed();
+        if (!arbitratorRegistry.isActive(e.arbitrator) || !arbitratorRegistry.isActive(e.backupArbitrator)) {
+            revert ArbitratorNotApproved();
+        }
 
         uint256 balanceBefore = e.token.balanceOf(address(this));
         e.token.safeTransferFrom(msg.sender, address(this), e.amount);
