@@ -42,7 +42,9 @@ TOJO's registry approval is an eligibility check, not a guarantee that every dec
 4. Evidence should be relevant, time-stamped where possible, attributable to its source and shared with both parties. Personal data should be minimized and access controlled.
 5. Each party must have a fair opportunity to respond. The arbitrator must assess the agreed order terms, transaction records, delivery/receipt evidence and applicable published rules.
 6. The arbitrator issues a reasoned decision stating the facts relied on, rule applied, outcome and any disclosed conflict/recusal.
-7. The primary may submit a provisional first-instance decision. If the primary has not decided within seven days after the dispute opens, the backup may submit the provisional decision. If either arbitrator recuses, both parties must approve a fresh active pair before a decision can be submitted.\n8. The losing party may file one appeal within three days by posting a bond equal to 2% of the escrow amount (minimum one token base unit). The other arbitrator hears the appeal and issues the final outcome. If the appeal changes the outcome, the bond is returned to the appellant; otherwise it is paid to the other party.\n9. If no appeal is filed, anyone may finalize the provisional outcome after the three-day appeal window. Funds remain locked during this period.
+7. The primary may submit a provisional first-instance decision. If the primary has not decided within seven days after the dispute opens, the backup may submit the provisional decision. If either arbitrator recuses, both parties must approve a fresh active pair before a decision can be submitted.
+8. The losing party may file one appeal within three days by posting a bond equal to 2% of the escrow amount (minimum one token base unit). The other arbitrator hears the appeal and issues the final outcome. If the appeal changes the outcome, the bond is returned to the appellant; otherwise it is paid to the other party.
+9. If no appeal is filed, anyone may finalize the provisional outcome after the three-day appeal window. Funds remain locked during this period.
 8. A final decision sends the escrow amount either to the seller or back to the buyer. The contract prevents a second resolution after final settlement.
 
 The seven-day backup delay is a prototype service window, not a legal standard. Production should publish case deadlines, extensions, holiday rules, evidence formats, translation arrangements and notification obligations.
@@ -68,15 +70,17 @@ The prototype now has a single appeal, provisional decision window, appeal bond,
 - Escrow accepts only currently active registered primary and backup arbitrators at proposal, seller acceptance and funding.
 - Once funded, later suspension does not disable the selected arbitrators from resolving that existing escrow.
 - Seller accepts exact terms and arbitrator addresses before buyer funding.
-- Primary submits a provisional decision; backup may submit after seven days if the primary has not acted. Either arbitrator can recuse; both parties must approve the same active replacement pair before adjudication continues.\n- One appeal is available to the losing party within three days, with a 2% bond. The other arbitrator decides the appeal; a changed outcome returns the bond, while an unchanged outcome awards it to the other party.\n- Unappealed provisional decisions can be finalized by anyone after three days. No automatic deadlock payout exists; funds remain locked if no valid panel can be agreed.
+- Primary submits a provisional decision; backup may submit after seven days if the primary has not acted. Either arbitrator can recuse; both parties must approve the same active replacement pair before adjudication continues.
+- One appeal is available to the losing party within three days, with a 2% bond. The other arbitrator decides the appeal; a changed outcome returns the bond, while an unchanged outcome awards it to the other party.
+- Unappealed provisional decisions can be finalized by anyone after three days. No automatic deadlock payout exists; funds remain locked if no valid panel can be agreed.
 - Only buyer/seller submit evidence hashes; evidence content remains off-chain.
-- SafeERC20, ReentrancyGuard, exact inbound token amount and state-before-transfer patterns are used.
+- SafeERC20, ReentrancyGuard, exact inbound token amount and state-before-transfer patterns are used. The escrow now binds to one immutable supported token address at deployment; arbitrary caller-selected tokens are rejected. This is a deployment-level token selection, not a live allowlist.
 
 ## Remaining security and launch requirements
 
 - Independent audit and remediation; do not treat passing unit tests as an audit.
-- Fuzz and invariant testing across all escrow state transitions, token edge cases and adversarial call sequences.
-- Review registry-owner powers, multisig threshold, timelock/change notice and key compromise procedures.
+- Expand fuzz and invariant testing across every escrow state transition, token edge cases and adversarial call sequences. The repository now includes a stateful invariant handler for dual-confirmation release and principal collateralization, plus a 1,000-run fuzz CI stage.
+- Review registry-owner powers, multisig threshold, timelock/change notice and key compromise procedures. The deployment helper now rejects an EOA registry owner and requires a deployed contract owner; this does not prove that the contract is a properly configured Safe multisig.
 - Extend and independently review the appeal/replacement mechanism, case portal privacy, evidence retention and dispute service-level monitoring. The current single appeal and mutual-replacement flow is a prototype control, not a complete legal arbitration framework.
 - Restrict supported token contracts through a reviewed allowlist.
 - Public testnet trial, incident response, monitoring and operational drills.
