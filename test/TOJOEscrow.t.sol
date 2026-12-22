@@ -217,7 +217,7 @@ contract TOJOEscrowTest is Test {
         vm.prank(buyer);
         escrow.confirmReceipt(id);
 
-        assertEq(token.balanceOf(seller), AMOUNT);
+        assertEq(token.balanceOf(seller), AMOUNT + bond);
         assertEq(token.balanceOf(address(escrow)), 0);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Released));
     }
@@ -640,6 +640,9 @@ contract TOJOEscrowTest is Test {
         vm.prank(arbitrator);
         escrow.submitDecision(id, false);
         uint256 bond = (AMOUNT * escrow.APPEAL_BOND_BPS()) / 10_000;
+        token.mint(seller, bond);
+        vm.prank(seller);
+        token.approve(address(escrow), bond);
         vm.prank(seller);
         escrow.fileAppeal(id);
         vm.prank(backupArbitrator);
@@ -682,6 +685,10 @@ contract TOJOEscrowTest is Test {
         escrow.openDispute(id);
         vm.prank(arbitrator);
         escrow.submitDecision(id, false);
+        uint256 bond = (AMOUNT * escrow.APPEAL_BOND_BPS()) / 10_000;
+        token.mint(seller, bond);
+        vm.prank(seller);
+        token.approve(address(escrow), bond);
         vm.prank(seller);
         escrow.fileAppeal(id);
         vm.prank(backupArbitrator);
