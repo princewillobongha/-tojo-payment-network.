@@ -13,3 +13,8 @@ remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
 line_length = 100
 tab_width = 4
 bracket_spacing = true
+
+[profile.default.invariant]
+runs = 256
+depth = 64
+fail_on_revert = false
