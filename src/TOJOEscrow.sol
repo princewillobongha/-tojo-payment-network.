@@ -146,9 +146,14 @@ contract TOJOEscrow is ReentrancyGuard {
             block.timestamp > uint256(e.deliveredAt) + e.reviewPeriod) {
             revert ReviewPeriodExpired();
         }
-        if (msg.sender == e.seller &&
-            (!e.sellerDelivered || block.timestamp <= uint256(e.deliveredAt) + e.reviewPeriod)) {
-            revert ReviewPeriodActive();
+        if (msg.sender == e.seller) {
+            if (e.sellerDelivered) {
+                if (block.timestamp <= uint256(e.deliveredAt) + e.reviewPeriod) {
+                    revert ReviewPeriodActive();
+                }
+            } else if (!e.buyerReceived || block.timestamp <= e.deliveryDeadline) {
+                revert ReviewPeriodActive();
+            }
         }
         e.status = Status.Disputed;
         e.disputedAt = uint64(block.timestamp);
