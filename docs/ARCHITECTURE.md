@@ -4,7 +4,7 @@
 
 The first milestone is a non-custodial ERC-20 escrow prototype on Base Sepolia. The buyer funds the escrow. The buyer's "Product Received" confirmation and the seller's "Order Delivered" confirmation are independent and may arrive in either order. Funds are released to the seller only after both on-chain confirmations are recorded.
 
-If only one party confirms, funds remain in the contract. If the seller does not mark delivery by the delivery deadline, the buyer can reclaim the funds, provided the escrow has not entered delivery/dispute resolution. The buyer may open a dispute during the review period after seller delivery is marked. If the buyer remains silent beyond that period, the seller can escalate to the named arbitrator; there is no automatic release.
+If only one party confirms, funds remain in the contract. If the seller does not mark delivery by the delivery deadline and the buyer has not confirmed receipt, the buyer can reclaim the funds. If either party has confirmed but the other has not, either party can open a dispute; the arbitrator decides the outcome. The buyer may open a dispute during the review period after seller delivery is marked. If the buyer remains silent beyond that period, the seller can escalate to the named arbitrator; there is no automatic release.
 
 ## Mutual confirmation state
 
@@ -12,7 +12,8 @@ If only one party confirms, funds remain in the contract. If the seller does not
 - Seller marks delivery first: funds remain locked until buyer confirms receipt.
 - Both confirm: the contract releases payment to the seller.
 - A dispute is opened: funds remain locked until the arbitrator resolves it.
-- Seller misses delivery deadline: buyer may reclaim funds.
+- Seller misses delivery deadline before either confirmation: buyer may reclaim funds.
+- One party confirms but the other does not: funds remain locked and either party can seek arbitration.
 - Buyer does not respond during review period: seller may escalate to arbitration; silence never triggers automatic payment release.
 
 ## Planned modules
