@@ -29,6 +29,9 @@ contract TOJOEscrowTest is Test {
         escrow = new TOJOEscrow(registry);
         token = new MockUSDC();
         token.mint(buyer, AMOUNT * 5);
+        token.mint(seller, AMOUNT);
+        vm.prank(seller);
+        token.approve(address(escrow), type(uint256).max);
         vm.prank(buyer);
         token.approve(address(escrow), type(uint256).max);
     }
@@ -162,7 +165,9 @@ contract TOJOEscrowTest is Test {
         escrow.openDispute(id);
         registry.suspendArbitrator(arbitrator, keccak256("later complaint"));
         vm.prank(arbitrator);
-        escrow.resolveDispute(id, false);
+        escrow.submitDecision(id, false);
+        vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
+        escrow.finalizeDecision(id);
         assertEq(token.balanceOf(buyer), AMOUNT * 5);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
     }
@@ -261,7 +266,9 @@ contract TOJOEscrowTest is Test {
         vm.prank(buyer);
         escrow.openDispute(id);
         vm.prank(arbitrator);
-        escrow.resolveDispute(id, false);
+        escrow.submitDecision(id, false);
+        vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
+        escrow.finalizeDecision(id);
 
         assertEq(token.balanceOf(buyer), AMOUNT * 5);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
@@ -293,7 +300,9 @@ contract TOJOEscrowTest is Test {
         vm.prank(buyer);
         escrow.openDispute(id);
         vm.prank(arbitrator);
-        escrow.resolveDispute(id, false);
+        escrow.submitDecision(id, false);
+        vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
+        escrow.finalizeDecision(id);
         assertEq(token.balanceOf(buyer), AMOUNT * 5);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
     }
@@ -368,7 +377,9 @@ contract TOJOEscrowTest is Test {
         escrow.openDispute(id);
         vm.warp(block.timestamp + 7 days);
         vm.prank(backupArbitrator);
-        escrow.resolveDispute(id, true);
+        escrow.submitDecision(id, true);
+        vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
+        escrow.finalizeDecision(id);
         assertEq(token.balanceOf(seller), AMOUNT);
         assertEq(token.balanceOf(address(escrow)), 0);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Released));
@@ -399,7 +410,7 @@ contract TOJOEscrowTest is Test {
         escrow.openDispute(id);
         vm.prank(seller);
         vm.expectRevert(TOJOEscrow.Unauthorized.selector);
-        escrow.resolveDispute(id, true);
+        escrow.submitDecision(id, true);
     }
 
     function testBuyerCanSubmitEvidenceHash() public {
@@ -455,7 +466,9 @@ contract TOJOEscrowTest is Test {
         vm.prank(buyer);
         escrow.openDispute(id);
         vm.prank(arbitrator);
-        escrow.resolveDispute(id, false);
+        escrow.submitDecision(id, false);
+        vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
+        escrow.finalizeDecision(id);
         assertEq(token.balanceOf(buyer), AMOUNT * 5);
     }
 
@@ -467,7 +480,7 @@ contract TOJOEscrowTest is Test {
         escrow.openDispute(id);
         vm.prank(backupArbitrator);
         vm.expectRevert(TOJOEscrow.BackupArbitrationNotReady.selector);
-        escrow.resolveDispute(id, false);
+        escrow.submitDecision(id, false);
     }
 
     function testBackupArbitratorCanResolveAfterSevenDays() public {
@@ -478,7 +491,9 @@ contract TOJOEscrowTest is Test {
         escrow.openDispute(id);
         vm.warp(block.timestamp + 7 days);
         vm.prank(backupArbitrator);
-        escrow.resolveDispute(id, false);
+        escrow.submitDecision(id, false);
+        vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
+        escrow.finalizeDecision(id);
         assertEq(token.balanceOf(buyer), AMOUNT * 5);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
     }
@@ -493,7 +508,9 @@ contract TOJOEscrowTest is Test {
         escrow.openDispute(id);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Disputed));
         vm.prank(arbitrator);
-        escrow.resolveDispute(id, true);
+        escrow.submitDecision(id, true);
+        vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
+        escrow.finalizeDecision(id);
         assertEq(token.balanceOf(seller), AMOUNT);
     }
 
@@ -504,7 +521,9 @@ contract TOJOEscrowTest is Test {
         vm.prank(buyer);
         escrow.openDispute(id);
         vm.prank(arbitrator);
-        escrow.resolveDispute(id, false);
+        escrow.submitDecision(id, false);
+        vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
+        escrow.finalizeDecision(id);
         vm.warp(block.timestamp + 7 days);
         vm.prank(backupArbitrator);
         vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
@@ -524,6 +543,140 @@ contract TOJOEscrowTest is Test {
         vm.prank(seller);
         vm.expectRevert(TOJOEscrow.DeadlinePassed.selector);
         escrow.markDelivered(id);
+    }
+
+    function testPrimaryRecusalAllowsBackupToActImmediately() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(arbitrator);
+        escrow.recuse(id);
+        vm.prank(backupArbitrator);
+        escrow.submitDecision(id, false);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+        vm.warp(block.timestamp + escrow.APPEAL_PERIOD() + 1);
+        escrow.finalizeDecision(id);
+        assertEq(token.balanceOf(buyer), AMOUNT * 5);
+    }
+
+    function testBothPartiesMustApproveReplacementPairAfterRecusal() public {
+        address newPrimary = address(0x1111);
+        address newBackup = address(0x2222);
+        registry.registerArbitrator(newPrimary, keccak256("new primary"));
+        registry.registerArbitrator(newBackup, keccak256("new backup"));
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(arbitrator);
+        escrow.recuse(id);
+        vm.prank(buyer);
+        escrow.approveReplacement(id, newPrimary, newBackup);
+        assertEq(escrow.getEscrow(id).arbitrator, arbitrator);
+        vm.prank(seller);
+        escrow.approveReplacement(id, newPrimary, newBackup);
+        assertEq(escrow.getEscrow(id).arbitrator, newPrimary);
+        assertEq(escrow.getEscrow(id).backupArbitrator, newBackup);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+    }
+
+    function testReplacementPairMustMatchBothPartyApprovals() public {
+        address newPrimary = address(0x1111);
+        address newBackup = address(0x2222);
+        registry.registerArbitrator(newPrimary, keccak256("new primary"));
+        registry.registerArbitrator(newBackup, keccak256("new backup"));
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(arbitrator);
+        escrow.recuse(id);
+        vm.prank(buyer);
+        escrow.approveReplacement(id, newPrimary, newBackup);
+        vm.prank(seller);
+        vm.expectRevert(TOJOEscrow.ReplacementMismatch.selector);
+        escrow.approveReplacement(id, newBackup, newPrimary);
+    }
+
+    function testAppealCanReverseProvisionalDecisionAndReturnBond() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(arbitrator);
+        escrow.submitDecision(id, false);
+        uint256 bond = (AMOUNT * escrow.APPEAL_BOND_BPS()) / 10_000;
+        vm.prank(seller);
+        escrow.fileAppeal(id);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT + bond);
+        vm.prank(backupArbitrator);
+        escrow.decideAppeal(id, true);
+        assertEq(token.balanceOf(seller), AMOUNT);
+        assertEq(token.balanceOf(address(escrow)), 0);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Released));
+    }
+
+    function testLosingAppealBondGoesToOtherParty() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(arbitrator);
+        escrow.submitDecision(id, false);
+        uint256 bond = (AMOUNT * escrow.APPEAL_BOND_BPS()) / 10_000;
+        vm.prank(seller);
+        escrow.fileAppeal(id);
+        vm.prank(backupArbitrator);
+        escrow.decideAppeal(id, false);
+        assertEq(token.balanceOf(buyer), AMOUNT * 5 + bond);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
+    }
+
+    function testUnappealedDecisionCannotFinalizeEarlyAndFundsStayLocked() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(arbitrator);
+        escrow.submitDecision(id, true);
+        vm.expectRevert(TOJOEscrow.AppealPeriodActive.selector);
+        escrow.finalizeDecision(id);
+        vm.warp(block.timestamp + 60 days);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.DecisionPending));
+    }
+
+    function testBackupCannotSubmitDecisionBeforeSevenDays() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(backupArbitrator);
+        vm.expectRevert(TOJOEscrow.BackupArbitrationNotReady.selector);
+        escrow.submitDecision(id, false);
+    }
+
+    function testCannotRecuseAfterAppealBondIsPosted() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(arbitrator);
+        escrow.submitDecision(id, false);
+        vm.prank(seller);
+        escrow.fileAppeal(id);
+        vm.prank(backupArbitrator);
+        vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
+        escrow.recuse(id);
     }
 
     function testCannotConfirmReceiptTwice() public {
