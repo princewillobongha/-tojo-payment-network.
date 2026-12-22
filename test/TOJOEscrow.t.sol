@@ -42,29 +42,69 @@ contract TOJOEscrowTest is Test {
         assertEq(e.buyer, buyer);
         assertEq(e.seller, seller);
         assertEq(e.amount, AMOUNT);
+        assertFalse(e.buyerReceived);
+        assertFalse(e.sellerDelivered);
         assertEq(uint256(e.status), uint256(TOJOEscrow.Status.Funded));
     }
 
-    function testBuyerConfirmsAndSellerReceivesFunds() public {
+    function testSellerFirstBuyerConfirmsThenPaymentReleases() public {
         uint256 id = _create();
         vm.prank(seller);
         escrow.markDelivered(id);
+
+        assertEq(token.balanceOf(seller), 0);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+        assertTrue(escrow.getEscrow(id).sellerDelivered);
+        assertFalse(escrow.getEscrow(id).buyerReceived);
+
         vm.prank(buyer);
         escrow.confirmReceipt(id);
+
         assertEq(token.balanceOf(seller), AMOUNT);
+        assertEq(token.balanceOf(address(escrow)), 0);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Released));
     }
 
-    function testReleaseAfterReviewWindow() public {
+    function testBuyerFirstSellerConfirmsThenPaymentReleases() public {
+        uint256 id = _create();
+        vm.prank(buyer);
+        escrow.confirmReceipt(id);
+
+        assertEq(token.balanceOf(seller), 0);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+        assertTrue(escrow.getEscrow(id).buyerReceived);
+        assertFalse(escrow.getEscrow(id).sellerDelivered);
+
+        vm.prank(seller);
+        escrow.markDelivered(id);
+
+        assertEq(token.balanceOf(seller), AMOUNT);
+        assertEq(token.balanceOf(address(escrow)), 0);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Released));
+    }
+
+    function testSellerConfirmationAloneNeverReleasesEvenAfterReviewPeriod() public {
         uint256 id = _create();
         vm.prank(seller);
         escrow.markDelivered(id);
-        vm.warp(block.timestamp + 2 days + 1);
-        escrow.releaseAfterReview(id);
-        assertEq(token.balanceOf(seller), AMOUNT);
+        vm.warp(block.timestamp + 30 days);
+
+        assertEq(token.balanceOf(seller), 0);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Delivered));
     }
 
-    function testBuyerRefundsIfDeliveryDeadlineMissed() public {
+    function testBuyerConfirmationAloneDoesNotRelease() public {
+        uint256 id = _create();
+        vm.prank(buyer);
+        escrow.confirmReceipt(id);
+
+        assertEq(token.balanceOf(seller), 0);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Funded));
+    }
+
+    function testBuyerRefundsIfSellerMissesDeliveryDeadline() public {
         uint256 id = _create();
         vm.warp(block.timestamp + 7 days + 1);
         vm.prank(buyer);
@@ -85,10 +125,29 @@ contract TOJOEscrowTest is Test {
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
     }
 
-    function testOnlyBuyerCanConfirmReceipt() public {
+    function testSellerCanEscalateIfBuyerDoesNotConfirmWithinReviewPeriod() public {
         uint256 id = _create();
         vm.prank(seller);
         escrow.markDelivered(id);
+        vm.warp(block.timestamp + 2 days + 1);
+        vm.prank(seller);
+        escrow.openDispute(id);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Disputed));
+        assertEq(token.balanceOf(seller), 0);
+    }
+
+    function testBuyerCannotOpenDisputeAfterReviewPeriod() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.warp(block.timestamp + 2 days + 1);
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.ReviewPeriodExpired.selector);
+        escrow.openDispute(id);
+    }
+
+    function testOnlyBuyerCanConfirmReceipt() public {
+        uint256 id = _create();
         vm.prank(seller);
         vm.expectRevert(TOJOEscrow.Unauthorized.selector);
         escrow.confirmReceipt(id);
@@ -103,5 +162,22 @@ contract TOJOEscrowTest is Test {
         vm.prank(seller);
         vm.expectRevert(TOJOEscrow.Unauthorized.selector);
         escrow.resolveDispute(id, true);
+    }
+
+    function testCannotMarkDeliveredAfterDeadline() public {
+        uint256 id = _create();
+        vm.warp(block.timestamp + 7 days + 1);
+        vm.prank(seller);
+        vm.expectRevert(TOJOEscrow.DeadlinePassed.selector);
+        escrow.markDelivered(id);
+    }
+
+    function testCannotConfirmReceiptTwice() public {
+        uint256 id = _create();
+        vm.prank(buyer);
+        escrow.confirmReceipt(id);
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
+        escrow.confirmReceipt(id);
     }
 }
