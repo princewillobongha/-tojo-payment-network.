@@ -4,7 +4,7 @@ TOJO is a proposed non-custodial programmable payment platform focused on escrow
 
 ## Current milestone
 
-This repository contains an experimental ERC-20 escrow prototype for Base Sepolia testnet. Payment release requires two independent on-chain confirmations: the buyer confirms product receipt and the seller confirms delivery. Either may confirm first, but neither confirmation alone releases funds. A dispute keeps funds locked until the arbitrator resolves it; buyer silence never causes automatic release. If the seller misses the delivery deadline before either party confirms, the buyer can reclaim the funds. If only one party has confirmed, either party can escalate to arbitration rather than leaving the escrow without an exit path. This code is not audited and is not suitable for real funds.
+This repository contains an experimental ERC-20 escrow prototype for Base Sepolia testnet. Payment release requires two independent on-chain confirmations: the buyer confirms product receipt and the seller confirms delivery. Either may confirm first, but neither confirmation alone releases funds. A dispute keeps funds locked until arbitration resolves it; both sides can submit evidence hashes, a backup arbitrator can act if the primary has not resolved within seven days, and buyer silence never causes automatic release. If the seller misses the delivery deadline before either party confirms, the buyer can reclaim the funds. If only one party has confirmed, either party can escalate to arbitration rather than leaving the escrow without an exit path. This code is not audited and is not suitable for real funds.
 
 ## Planned modules
 
