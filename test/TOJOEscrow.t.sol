@@ -28,11 +28,89 @@ contract TOJOEscrowTest is Test {
         token.approve(address(escrow), type(uint256).max);
     }
 
-    function _create() internal returns (uint256) {
+    function _propose() internal returns (uint256) {
         vm.prank(buyer);
-        return escrow.createEscrow(
-            seller, arbitrator, backupArbitrator, token, AMOUNT, uint64(block.timestamp + 7 days), 2 days
+        return escrow.proposeEscrow(
+            seller, arbitrator, backupArbitrator, token, AMOUNT,
+            uint64(block.timestamp + 7 days), 2 days, uint64(block.timestamp + 1 days)
         );
+    }
+
+    function _create() internal returns (uint256 id) {
+        id = _propose();
+        vm.prank(seller);
+        escrow.acceptEscrow(id);
+        vm.prank(buyer);
+        escrow.fundEscrow(id);
+    }
+
+    function testProposalDoesNotLockFundsBeforeSellerAcceptance() public {
+        uint256 id = _propose();
+        assertEq(token.balanceOf(address(escrow)), 0);
+        assertEq(token.balanceOf(buyer), AMOUNT * 5);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Proposed));
+    }
+
+    function testOnlyNamedSellerCanAcceptProposal() public {
+        uint256 id = _propose();
+        vm.prank(address(0xBAD));
+        vm.expectRevert(TOJOEscrow.Unauthorized.selector);
+        escrow.acceptEscrow(id);
+    }
+
+    function testBuyerCannotFundUntilSellerAccepts() public {
+        uint256 id = _propose();
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
+        escrow.fundEscrow(id);
+    }
+
+    function testSellerAcceptanceAllowsBuyerToFundExactTerms() public {
+        uint256 id = _propose();
+        vm.prank(seller);
+        escrow.acceptEscrow(id);
+        vm.prank(buyer);
+        escrow.fundEscrow(id);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Funded));
+    }
+
+    function testBuyerCanCancelUnfundedProposal() public {
+        uint256 id = _propose();
+        vm.prank(buyer);
+        escrow.cancelProposal(id);
+        assertEq(token.balanceOf(address(escrow)), 0);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Cancelled));
+    }
+
+    function testSellerCannotAcceptExpiredProposal() public {
+        uint256 id = _propose();
+        vm.warp(block.timestamp + 1 days + 1);
+        vm.prank(seller);
+        vm.expectRevert(TOJOEscrow.DeadlinePassed.selector);
+        escrow.acceptEscrow(id);
+    }
+
+    function testAnyoneCanExpireUnfundedProposalAfterExpiry() public {
+        uint256 id = _propose();
+        vm.warp(block.timestamp + 1 days + 1);
+        escrow.expireProposal(id);
+        assertEq(token.balanceOf(address(escrow)), 0);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Cancelled));
+    }
+
+    function testSellerCannotChangeApprovedArbitratorsOrTerms() public {
+        uint256 id = _propose();
+        vm.prank(seller);
+        escrow.acceptEscrow(id);
+        TOJOEscrow.Escrow memory e = escrow.getEscrow(id);
+        assertEq(e.arbitrator, arbitrator);
+        assertEq(e.backupArbitrator, backupArbitrator);
+        assertEq(e.amount, AMOUNT);
+        vm.prank(buyer);
+        escrow.fundEscrow(id);
+        assertEq(escrow.getEscrow(id).arbitrator, arbitrator);
+        assertEq(escrow.getEscrow(id).backupArbitrator, backupArbitrator);
     }
 
     function testCreateEscrowLocksExactAmount() public {
