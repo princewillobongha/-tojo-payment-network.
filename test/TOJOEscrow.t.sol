@@ -118,6 +118,16 @@ contract TOJOEscrowTest is Test {
         assertEq(escrow.getEscrow(id).backupArbitrator, backupArbitrator);
     }
 
+    function testOnlyConfiguredSupportedTokenCanBeProposed() public {
+        MockUSDC otherToken = new MockUSDC();
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.UnsupportedToken.selector);
+        escrow.proposeEscrow(
+            seller, arbitrator, backupArbitrator, otherToken, AMOUNT,
+            uint64(block.timestamp + 7 days), 2 days, uint64(block.timestamp + 1 days)
+        );
+    }
+
     function testUnregisteredArbitratorCannotBeProposed() public {
         vm.prank(buyer);
         vm.expectRevert(TOJOEscrow.ArbitratorNotApproved.selector);
