@@ -29,9 +29,6 @@ contract TOJOEscrowTest is Test {
         escrow = new TOJOEscrow(registry);
         token = new MockUSDC();
         token.mint(buyer, AMOUNT * 5);
-        token.mint(seller, AMOUNT);
-        vm.prank(seller);
-        token.approve(address(escrow), type(uint256).max);
         vm.prank(buyer);
         token.approve(address(escrow), type(uint256).max);
     }
@@ -409,7 +406,7 @@ contract TOJOEscrowTest is Test {
         vm.prank(buyer);
         escrow.openDispute(id);
         vm.prank(seller);
-        vm.expectRevert(TOJOEscrow.Unauthorized.selector);
+        vm.expectRevert(TOJOEscrow.ArbitratorNotEligible.selector);
         escrow.submitDecision(id, true);
     }
 
@@ -621,6 +618,9 @@ contract TOJOEscrowTest is Test {
         vm.prank(arbitrator);
         escrow.submitDecision(id, false);
         uint256 bond = (AMOUNT * escrow.APPEAL_BOND_BPS()) / 10_000;
+        token.mint(seller, bond);
+        vm.prank(seller);
+        token.approve(address(escrow), bond);
         vm.prank(seller);
         escrow.fileAppeal(id);
         assertEq(token.balanceOf(address(escrow)), AMOUNT + bond);
