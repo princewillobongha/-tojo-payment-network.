@@ -28,8 +28,9 @@ Once funded, the buyer's Product Received confirmation and seller's Order Delive
 4. Evidence is stored off-chain with privacy controls; each party can anchor an evidence-bundle hash on-chain.
 5. Arbitrator reviews agreed terms, transaction history, delivery/receipt evidence and both parties' responses.
 6. Arbitrator provides a reasoned decision and discloses conflicts.
-7. Primary arbitrator may resolve immediately. Backup may resolve after seven days if the primary has not resolved.
-8. The contract pays the seller or refunds the buyer; it cannot resolve twice.
+7. Primary submits a provisional decision; backup may submit after seven days if primary has not acted.
+8. The losing party has one three-day appeal window with a 2% bond, heard by the other arbitrator.
+9. An unappealed provisional decision can be finalized after three days. There is no automatic deadlock payout.
 
 The prototype implements one appeal, a 2% appeal bond, arbitrator recusal and mutually approved replacement. It intentionally does not auto-settle if both arbitrators fail to act or the parties cannot agree on replacements; funds can remain locked. These mechanisms still require independent security and jurisdiction-specific legal review.
 
