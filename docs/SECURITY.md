@@ -10,17 +10,22 @@ Experimental prototype. No independent audit has been performed. Never use real 
 - OpenZeppelin SafeERC20 and ReentrancyGuard.
 - Exact inbound token amount required; fee-on-transfer behavior is rejected.
 - State updated before outbound token transfers.
-- Arbitrator address is explicitly selected when escrow is created.
+- Primary and backup arbitrator addresses are fixed when escrow is created and must be distinct from buyer, seller and each other.
+- Only the buyer and seller can submit evidence hashes while a dispute is open; evidence contents stay off-chain.
+- Primary arbitrator can decide immediately. Backup arbitrator can decide only after the seven-day primary response window.
+- The refund-after-deadline path is permissionless to neither side: only the buyer can call it, and no seller consent is required when the deadline passed before either party confirmed.
 
 ## Known limitations
 
-1. Arbitrator is trusted and could be malicious, unavailable or compromised.
-2. Delivery is an off-chain fact; markDelivered is only a seller assertion.
-3. Arbitrary ERC-20s may be malicious, upgradeable, pausable, rebasing or incompatible. Production needs a strict allowlist.
-4. No buyer cancellation before delivery, protocol fee, arbitration compensation, pause/emergency governance or appeal path.
-5. Milestone and split payments are not implemented.
-6. Monitoring, alerting, incident response and reconciliation are not implemented.
-7. Payments, stablecoins, custody and sanctions rules vary by jurisdiction; obtain qualified legal advice before operating.
+1. Primary and backup arbitrators are trusted and could collude, be malicious, unavailable or compromised. If both fail to act, funds can remain locked; there is no appeal or automatic timeout settlement.
+2. The backup arbitrator's seven-day delay is a fixed prototype policy, not a proven optimal dispute service level.
+3. Delivery and receipt are off-chain facts; the two on-chain confirmations are statements by the parties, not independent proof.
+4. Evidence hashes do not prove evidence authenticity or correctness. Evidence storage, access controls, privacy, retention and review procedures must be designed off-chain.
+5. Arbitrary ERC-20s may be malicious, upgradeable, pausable, rebasing or incompatible. Production needs a strict allowlist.
+6. No buyer cancellation before delivery, protocol fee, arbitration compensation, pause/emergency governance or appeal path.
+7. Milestone and split payments are not implemented.
+8. Monitoring, alerting, incident response and reconciliation are not implemented.
+9. Payments, stablecoins, custody and sanctions rules vary by jurisdiction; obtain qualified legal advice before operating.
 
 ## Required before real-money launch
 
