@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {ITOJOArbitratorRegistry} from "./interfaces/ITOJOArbitratorRegistry.sol";
+
 /// @title TOJOArbitratorRegistry
 /// @notice Curated registry of arbitrators eligible for NEW TOJO escrow proposals.
 /// @dev The owner should be a disclosed, independently controlled multisig. Prototype only.
-contract TOJOArbitratorRegistry {
+contract TOJOArbitratorRegistry is ITOJOArbitratorRegistry {
     struct ArbitratorProfile {
         bool active;
         bytes32 profileHash;
@@ -86,7 +88,7 @@ contract TOJOArbitratorRegistry {
         emit ArbitratorProfileUpdated(arbitrator, profileHash);
     }
 
-    function isActive(address arbitrator) external view returns (bool) {
+    function isActive(address arbitrator) external view override returns (bool) {
         return profiles[arbitrator].active;
     }
 
