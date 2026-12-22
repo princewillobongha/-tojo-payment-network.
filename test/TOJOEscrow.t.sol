@@ -527,7 +527,7 @@ contract TOJOEscrowTest is Test {
         vm.warp(block.timestamp + 7 days);
         vm.prank(backupArbitrator);
         vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
-        escrow.resolveDispute(id, true);
+        escrow.submitDecision(id, true);
     }
 
     function testEvidenceCannotBeSubmittedBeforeDispute() public {
