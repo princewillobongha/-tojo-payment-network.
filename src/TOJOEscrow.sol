@@ -225,7 +225,7 @@ contract TOJOEscrow is ReentrancyGuard {
     /// Recusal voids any provisional decision and requires both parties to approve replacements.
     function recuse(uint256 escrowId) external {
         Escrow storage e = _getEscrow(escrowId);
-        if (e.status != Status.Disputed && e.status != Status.DecisionPending) revert InvalidStatus();
+        if ((e.status != Status.Disputed && e.status != Status.DecisionPending) || e.appealFiled) revert InvalidStatus();
         if (msg.sender == e.arbitrator) {
             if (e.primaryRecused) revert AlreadyRecused();
             e.primaryRecused = true;
