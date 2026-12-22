@@ -289,6 +289,7 @@ contract TOJOEscrow is ReentrancyGuard {
     function fileAppeal(uint256 escrowId) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
         if (e.status != Status.DecisionPending || e.appealFiled) revert AppealNotAvailable();
+        _otherEligibleArbitrator(e, e.decisionBy);
         if (block.timestamp > uint256(e.decisionAt) + APPEAL_PERIOD) revert AppealPeriodExpired();
         address losingParty = e.proposedReleaseToSeller ? e.buyer : e.seller;
         if (msg.sender != losingParty) revert Unauthorized();
@@ -332,8 +333,9 @@ contract TOJOEscrow is ReentrancyGuard {
     }
 
     function _requireDecisionAuthority(Escrow storage e, address caller) internal view {
-        if (caller == e.arbitrator && !e.primaryRecused) return;
-        if (caller == e.backupArbitrator && !e.backupRecused) {
+        if (e.primaryRecused || e.backupRecused) revert ArbitratorNotEligible();
+        if (caller == e.arbitrator) return;
+        if (caller == e.backupArbitrator) {
             if (!e.primaryRecused && block.timestamp < uint256(e.disputedAt) + BACKUP_ARBITRATION_DELAY) revert BackupArbitrationNotReady();
             return;
         }
