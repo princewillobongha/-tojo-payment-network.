@@ -19,5 +19,9 @@ jobs:
           forge install foundry-rs/forge-std --no-commit
       - name: Run tests
         run: forge test -vvv
+      - name: Extended fuzz tests
+        run: forge test --fuzz-runs 1000 -vv
+      - name: Invariant tests
+        run: forge test --match-path 'test/*Invariant*.t.sol' -vvv
       - name: Build contracts
         run: forge build
