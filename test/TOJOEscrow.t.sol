@@ -264,6 +264,41 @@ contract TOJOEscrowTest is Test {
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
     }
 
+
+    function testSellerCanEscalateAfterDeadlineIfBuyerPreconfirmed() public {
+        uint256 id = _create();
+        vm.prank(buyer);
+        escrow.confirmReceipt(id);
+        vm.warp(block.timestamp + 7 days + 1);
+        vm.prank(seller);
+        escrow.openDispute(id);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Disputed));
+        vm.prank(arbitrator);
+        escrow.resolveDispute(id, true);
+        assertEq(token.balanceOf(seller), AMOUNT);
+    }
+
+    function testBackupCannotResolveAfterPrimaryAlreadyResolved() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(arbitrator);
+        escrow.resolveDispute(id, false);
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(backupArbitrator);
+        vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
+        escrow.resolveDispute(id, true);
+    }
+
+    function testEvidenceCannotBeSubmittedBeforeDispute() public {
+        uint256 id = _create();
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
+        escrow.submitEvidence(id, keccak256("evidence"));
+    }
+
     function testCannotMarkDeliveredAfterDeadline() public {
         uint256 id = _create();
         vm.warp(block.timestamp + 7 days + 1);
