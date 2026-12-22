@@ -2,11 +2,11 @@
 
 ## Initial milestone
 
-The first milestone is a non-custodial ERC-20 escrow prototype on Base Sepolia. The buyer funds the escrow. The buyer's "Product Received" confirmation and the seller's "Order Delivered" confirmation are independent and may arrive in either order. Funds are released to the seller only after both on-chain confirmations are recorded.
+The first milestone is a non-custodial ERC-20 escrow prototype on Base Sepolia. The buyer first proposes the amount, token, delivery deadline, review period, seller, primary arbitrator and backup arbitrator. The seller must accept that exact proposal before the buyer can fund it. The contract moves no funds while the proposal is awaiting acceptance. The buyer can cancel an unfunded proposal, and anyone can expire it after its acceptance/funding window closes. Once accepted, only the buyer can fund the exact proposed amount. The buyer's "Product Received" confirmation and the seller's "Order Delivered" confirmation are independent and may arrive in either order. Funds are released to the seller only after both on-chain confirmations are recorded.
 
 If only one party confirms, funds remain in the contract. If the seller does not mark delivery by the delivery deadline and the buyer has not confirmed receipt, the buyer can reclaim the funds. If either party has confirmed but the other has not, a dispute can be opened under the applicable timing rules. Both parties can submit evidence hashes while the dispute is open; the actual evidence remains off-chain. The primary arbitrator can decide immediately. If the primary has not resolved the dispute after seven days, the separately named backup arbitrator may decide. There is no automatic release or automatic timeout settlement.
 
-## Mutual confirmation state
+## Seller approval before funding\n\n- Buyer proposes the complete escrow terms and both arbitrator addresses.\n- Only the named seller can accept; acceptance applies to the exact terms and arbitrators in the proposal.\n- Buyer cannot fund before seller acceptance. Funding pulls the exact agreed amount and asset.\n- Buyer can cancel at any time before funding. An un-funded proposal can also be expired after its proposal window.\n- Neither party can change the arbitrator addresses or payment terms after proposal; a changed deal requires a new proposal and fresh seller acceptance.\n- This is mutual approval by buyer and seller, not proof that an arbitrator is independent. Arbitrator conflicts, selection governance and appeal policy still need production design.\n\n## Mutual confirmation state
 
 - Buyer confirms receipt first: funds remain locked until seller marks delivery.
 - Seller marks delivery first: funds remain locked until buyer confirms receipt.
