@@ -31,7 +31,7 @@ Once funded, the buyer's Product Received confirmation and seller's Order Delive
 7. Primary arbitrator may resolve immediately. Backup may resolve after seven days if the primary has not resolved.
 8. The contract pays the seller or refunds the buyer; it cannot resolve twice.
 
-The prototype has no appeal or funded-case arbitrator replacement process. If both arbitrators fail to act, funds can remain locked. Do not claim arbitration is fully production-ready until appeals, recusal/replacement and deadlock policies are designed and implemented.
+The prototype implements one appeal, a 2% appeal bond, arbitrator recusal and mutually approved replacement. It intentionally does not auto-settle if both arbitrators fail to act or the parties cannot agree on replacements; funds can remain locked. These mechanisms still require independent security and jurisdiction-specific legal review.
 
 ## Mutual confirmation and dispute state
 
