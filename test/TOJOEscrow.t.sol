@@ -17,6 +17,7 @@ contract TOJOEscrowTest is Test {
     address internal buyer = address(0xB0B);
     address internal seller = address(0x515);
     address internal arbitrator = address(0xA11CE);
+    address internal backupArbitrator = address(0xBACC);
     uint256 internal constant AMOUNT = 100e6;
 
     function setUp() public {
@@ -30,7 +31,7 @@ contract TOJOEscrowTest is Test {
     function _create() internal returns (uint256) {
         vm.prank(buyer);
         return escrow.createEscrow(
-            seller, arbitrator, token, AMOUNT, uint64(block.timestamp + 7 days), 2 days
+            seller, arbitrator, backupArbitrator, token, AMOUNT, uint64(block.timestamp + 7 days), 2 days
         );
     }
 
@@ -171,7 +172,7 @@ contract TOJOEscrowTest is Test {
         escrow.confirmReceipt(id);
     }
 
-    function testOnlyArbitratorCanResolveDispute() public {
+    function testOnlyArbitratorsCanResolveDispute() public {
         uint256 id = _create();
         vm.prank(seller);
         escrow.markDelivered(id);
@@ -180,6 +181,87 @@ contract TOJOEscrowTest is Test {
         vm.prank(seller);
         vm.expectRevert(TOJOEscrow.Unauthorized.selector);
         escrow.resolveDispute(id, true);
+    }
+
+    function testBuyerCanSubmitEvidenceHash() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        bytes32 evidence = keccak256("buyer evidence bundle");
+        vm.prank(buyer);
+        escrow.submitEvidence(id, evidence);
+        assertEq(escrow.getEscrow(id).buyerEvidenceHash, evidence);
+    }
+
+    function testSellerCanSubmitEvidenceHash() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        bytes32 evidence = keccak256("seller evidence bundle");
+        vm.prank(seller);
+        escrow.submitEvidence(id, evidence);
+        assertEq(escrow.getEscrow(id).sellerEvidenceHash, evidence);
+    }
+
+    function testNonPartyCannotSubmitEvidence() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(address(0xBAD));
+        vm.expectRevert(TOJOEscrow.Unauthorized.selector);
+        escrow.submitEvidence(id, keccak256("fake"));
+    }
+
+    function testCannotSubmitEmptyEvidenceHash() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.EmptyEvidence.selector);
+        escrow.submitEvidence(id, bytes32(0));
+    }
+
+    function testPrimaryArbitratorCanResolveImmediately() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(arbitrator);
+        escrow.resolveDispute(id, false);
+        assertEq(token.balanceOf(buyer), AMOUNT * 5);
+    }
+
+    function testBackupArbitratorCannotResolveBeforeSevenDays() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.prank(backupArbitrator);
+        vm.expectRevert(TOJOEscrow.BackupArbitrationNotReady.selector);
+        escrow.resolveDispute(id, false);
+    }
+
+    function testBackupArbitratorCanResolveAfterSevenDays() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(backupArbitrator);
+        escrow.resolveDispute(id, false);
+        assertEq(token.balanceOf(buyer), AMOUNT * 5);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
     }
 
     function testCannotMarkDeliveredAfterDeadline() public {
