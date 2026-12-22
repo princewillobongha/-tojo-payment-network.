@@ -114,7 +114,9 @@ contract TOJOEscrowAdversarialTest is Test {
         vm.prank(backup);
         escrow.decideAppeal(id, false);
 
-        assertEq(token.balanceOf(buyer), buyerBeforeAppeal + AMOUNT + (AMOUNT * 200) / 10_000);
+        // The buyer paid the bond after this snapshot; returning it restores the
+        // pre-appeal balance, so it must not be added a second time here.
+        assertEq(token.balanceOf(buyer), buyerBeforeAppeal + AMOUNT);
         assertEq(token.balanceOf(seller), BUYER_START);
         assertEq(token.balanceOf(address(escrow)), 0);
         assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Refunded));
