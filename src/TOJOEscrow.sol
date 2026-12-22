@@ -6,14 +6,14 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /// @title TOJOEscrow
-/// @notice Experimental non-custodial ERC-20 escrow with mutual confirmation and two-level arbitration.
+/// @notice Experimental non-custodial ERC-20 escrow with seller-approved arbitrators.
 /// @dev Prototype only. Not audited and not suitable for real funds.
 contract TOJOEscrow is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint64 public constant BACKUP_ARBITRATION_DELAY = 7 days;
 
-    enum Status { Funded, Delivered, Disputed, Released, Refunded }
+    enum Status { Proposed, Accepted, Funded, Delivered, Disputed, Released, Refunded, Cancelled }
 
     struct Escrow {
         address buyer;
@@ -24,6 +24,7 @@ contract TOJOEscrow is ReentrancyGuard {
         uint256 amount;
         uint64 deliveryDeadline;
         uint64 reviewPeriod;
+        uint64 proposalExpiry;
         uint64 deliveredAt;
         uint64 disputedAt;
         bytes32 buyerEvidenceHash;
@@ -49,7 +50,10 @@ contract TOJOEscrow is ReentrancyGuard {
     error EmptyEvidence();
     error BackupArbitrationNotReady();
 
+    event EscrowProposed(uint256 indexed escrowId, address indexed buyer, address indexed seller, address arbitrator, address backupArbitrator, address token, uint256 amount, uint64 proposalExpiry);
+    event EscrowAccepted(uint256 indexed escrowId, address indexed seller);
     event EscrowCreated(uint256 indexed escrowId, address indexed buyer, address indexed seller, address token, uint256 amount, uint64 deliveryDeadline, uint64 reviewPeriod);
+    event EscrowCancelled(uint256 indexed escrowId);
     event DeliveryMarked(uint256 indexed escrowId, uint64 deliveredAt);
     event BuyerReceiptConfirmed(uint256 indexed escrowId);
     event DisputeOpened(uint256 indexed escrowId, address indexed openedBy, uint64 disputedAt);
@@ -58,17 +62,18 @@ contract TOJOEscrow is ReentrancyGuard {
     event EscrowRefunded(uint256 indexed escrowId, address indexed recipient, uint256 amount);
     event DisputeResolved(uint256 indexed escrowId, address indexed resolver, bool releaseToSeller);
 
-    /// @notice Buyer creates and funds an escrow after approving the token transfer.
-    /// @param backupArbitrator A separate fallback arbitrator, eligible after the primary's response window.
-    function createEscrow(
+    /// @notice Buyer proposes exact terms and arbitrators. No funds move at this stage.
+    /// @dev Seller must accept these exact terms before the buyer can fund the escrow.
+    function proposeEscrow(
         address seller,
         address arbitrator,
         address backupArbitrator,
         IERC20 token,
         uint256 amount,
         uint64 deliveryDeadline,
-        uint64 reviewPeriod
-    ) external nonReentrant returns (uint256 escrowId) {
+        uint64 reviewPeriod,
+        uint64 proposalExpiry
+    ) external returns (uint256 escrowId) {
         if (
             seller == address(0) || arbitrator == address(0) ||
             backupArbitrator == address(0) || address(token) == address(0)
@@ -79,7 +84,8 @@ contract TOJOEscrow is ReentrancyGuard {
             backupArbitrator == seller || arbitrator == backupArbitrator
         ) revert InvalidAddress();
         if (amount == 0) revert InvalidAmount();
-        if (deliveryDeadline <= block.timestamp) revert InvalidDeadline();
+        if (deliveryDeadline <= block.timestamp || proposalExpiry <= block.timestamp ||
+            proposalExpiry >= deliveryDeadline) revert InvalidDeadline();
         if (reviewPeriod == 0) revert InvalidReviewPeriod();
 
         escrowId = nextEscrowId++;
@@ -92,20 +98,60 @@ contract TOJOEscrow is ReentrancyGuard {
             amount: amount,
             deliveryDeadline: deliveryDeadline,
             reviewPeriod: reviewPeriod,
+            proposalExpiry: proposalExpiry,
             deliveredAt: 0,
             disputedAt: 0,
             buyerEvidenceHash: bytes32(0),
             sellerEvidenceHash: bytes32(0),
             buyerReceived: false,
             sellerDelivered: false,
-            status: Status.Funded
+            status: Status.Proposed
         });
 
-        uint256 balanceBefore = token.balanceOf(address(this));
-        token.safeTransferFrom(msg.sender, address(this), amount);
-        if (token.balanceOf(address(this)) - balanceBefore != amount) revert InvalidAmount();
+        emit EscrowProposed(escrowId, msg.sender, seller, arbitrator, backupArbitrator, address(token), amount, proposalExpiry);
+    }
 
-        emit EscrowCreated(escrowId, msg.sender, seller, address(token), amount, deliveryDeadline, reviewPeriod);
+    /// @notice Only the named seller can accept the proposed amount, asset, deadlines and both arbitrators.
+    function acceptEscrow(uint256 escrowId) external {
+        Escrow storage e = _getEscrow(escrowId);
+        if (msg.sender != e.seller) revert Unauthorized();
+        if (e.status != Status.Proposed) revert InvalidStatus();
+        if (block.timestamp > e.proposalExpiry) revert DeadlinePassed();
+        e.status = Status.Accepted;
+        emit EscrowAccepted(escrowId, msg.sender);
+    }
+
+    /// @notice Buyer funds only after seller acceptance. The contract pulls the exact proposed amount.
+    function fundEscrow(uint256 escrowId) external nonReentrant {
+        Escrow storage e = _getEscrow(escrowId);
+        if (msg.sender != e.buyer) revert Unauthorized();
+        if (e.status != Status.Accepted) revert InvalidStatus();
+        if (block.timestamp > e.proposalExpiry) revert DeadlinePassed();
+
+        uint256 balanceBefore = e.token.balanceOf(address(this));
+        e.token.safeTransferFrom(msg.sender, address(this), e.amount);
+        if (e.token.balanceOf(address(this)) - balanceBefore != e.amount) revert InvalidAmount();
+
+        e.status = Status.Funded;
+        emit EscrowCreated(escrowId, e.buyer, e.seller, address(e.token), e.amount, e.deliveryDeadline, e.reviewPeriod);
+    }
+
+    /// @notice Buyer may cancel before funding; no escrowed funds exist to refund.
+    function cancelProposal(uint256 escrowId) external {
+        Escrow storage e = _getEscrow(escrowId);
+        if (msg.sender != e.buyer) revert Unauthorized();
+        if (e.status != Status.Proposed && e.status != Status.Accepted) revert InvalidStatus();
+        e.status = Status.Cancelled;
+        emit EscrowCancelled(escrowId);
+    }
+
+    /// @notice Anyone may close an un-funded proposal after its acceptance/funding window expires.
+    function expireProposal(uint256 escrowId) external {
+        Escrow storage e = _getEscrow(escrowId);
+        if (e.status != Status.Proposed && e.status != Status.Accepted) revert InvalidStatus();
+        if (block.timestamp <= e.proposalExpiry) revert DeadlinePassed();
+        e.status = Status.Cancelled;
+        emit EscrowCancelled(escrowId);
     }
 
     /// @notice Seller confirms delivery. This is an assertion, not independent proof.
@@ -161,7 +207,7 @@ contract TOJOEscrow is ReentrancyGuard {
     }
 
     /// @notice Either party can anchor evidence by submitting its content hash while a dispute is open.
-    /// @dev Store the actual evidence off-chain; never put private personal data directly on-chain.
+    /// @dev Store actual evidence off-chain; never put private personal data directly on-chain.
     function submitEvidence(uint256 escrowId, bytes32 evidenceHash) external {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer && msg.sender != e.seller) revert Unauthorized();
