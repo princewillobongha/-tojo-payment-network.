@@ -45,7 +45,7 @@ TOJO's registry approval is an eligibility check, not a guarantee that every dec
 7. The primary may submit a provisional first-instance decision. If the primary has not decided within seven days after the dispute opens, the backup may submit the provisional decision. If either arbitrator recuses, both parties must approve a fresh active pair before a decision can be submitted.
 8. The losing party may file one appeal within three days by posting a bond equal to 2% of the escrow amount (minimum one token base unit). The other arbitrator hears the appeal and issues the final outcome. If the appeal changes the outcome, the bond is returned to the appellant; otherwise it is paid to the other party.
 9. If no appeal is filed, anyone may finalize the provisional outcome after the three-day appeal window. Funds remain locked during this period.
-8. A final decision sends the escrow amount either to the seller or back to the buyer. The contract prevents a second resolution after final settlement.
+10. A final decision sends the escrow amount either to the seller or back to the buyer. The contract prevents a second resolution after final settlement.
 
 The seven-day backup delay is a prototype service window, not a legal standard. Production should publish case deadlines, extensions, holiday rules, evidence formats, translation arrangements and notification obligations.
 
@@ -76,10 +76,16 @@ The prototype now has a single appeal, provisional decision window, appeal bond,
 - Only buyer/seller submit evidence hashes; evidence content remains off-chain.
 - SafeERC20, ReentrancyGuard, exact inbound token amount and state-before-transfer patterns are used. The escrow now binds to one immutable supported token address at deployment; arbitrary caller-selected tokens are rejected. This is a deployment-level token selection, not a live allowlist.
 
+## Adversarial test coverage added
+
+The separate `test/TOJOEscrowAdversarial.t.sol` suite adds regression scenarios for appeal-bond outcomes, losing-party appeal authorization, appeal expiry, recusal and replacement agreement, rejected old-arbitrator decisions, exact delivery-deadline behavior, fee-on-transfer funding rejection, callback-token reentrancy attempts, terminal-state replay and unauthorized dispute actions. See `docs/ADVERSARIAL_TESTING.md` for the test matrix and remaining review targets.
+
+These are mock-based regression tests. They do not prove safety against arbitrary token contracts or replace independent review.
+
 ## Remaining security and launch requirements
 
 - Independent audit and remediation; do not treat passing unit tests as an audit.
-- Expand fuzz and invariant testing across every escrow state transition, token edge cases and adversarial call sequences. The repository now includes a stateful invariant handler for dual-confirmation release and principal collateralization, plus a 1,000-run fuzz CI stage.
+- Run the new adversarial suite, broaden stateful invariant handlers to cover disputes, appeals, replacement, refunds and multiple escrows, and add additional malicious-token models. The existing invariant handler currently focuses on dual-confirmation release and principal collateralization.
 - Review registry-owner powers, multisig threshold, timelock/change notice and key compromise procedures. The deployment helper now rejects an EOA registry owner and requires a deployed contract owner; this does not prove that the contract is a properly configured Safe multisig.
 - Extend and independently review the appeal/replacement mechanism, case portal privacy, evidence retention and dispute service-level monitoring. The current single appeal and mutual-replacement flow is a prototype control, not a complete legal arbitration framework.
 - Restrict supported token contracts through a reviewed allowlist.
