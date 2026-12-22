@@ -17,7 +17,7 @@ Once funded, the buyer's Product Received confirmation and seller's Order Delive
 - Seller must accept the same arbitrator addresses the buyer proposed.
 - Suspension prevents selection in new or not-yet-funded proposals. A suspension after funding does not invalidate that existing case, avoiding an administrative action that strands locked funds.
 - Buyer and seller must receive access to arbitrator profiles, jurisdiction, expertise, languages, fee disclosure and conflict declarations before accepting.
-- An arbitrator with a case-specific conflict must recuse. The current prototype does not yet implement recusal or replacement for a funded case.
+- An arbitrator with a case-specific conflict must recuse. Either assigned arbitrator can recuse during a dispute; both parties must approve the same active replacement pair.
 - Registry governance must publish changes, reasons, complaints process and aggregate performance measures.
 
 ## Arbitrator case procedure
@@ -42,10 +42,10 @@ The prototype implements one appeal, a 2% appeal bond, arbitrator recusal and mu
 - Seller misses delivery deadline before either confirmation: buyer may reclaim funds.
 - Buyer confirms first and seller misses delivery deadline: seller may escalate to arbitration after the deadline; buyer's confirmation is relevant evidence but does not itself release payment.
 - Seller does not receive automatic payment because buyer is silent.
-- Primary arbitrator resolves immediately; backup can resolve after seven days from dispute opening if primary has not resolved.
+- Primary submits a provisional decision; backup can submit after seven days from dispute opening if primary has not acted. The losing party may file one appeal within three days with a 2% bond; the other arbitrator decides it.
 - Actual evidence remains off-chain; hashes are integrity commitments, not proof of truth or authenticity.
 
-## Planned modules
+## Supported token boundary\n\nEach escrow deployment is permanently bound to one supported ERC-20 address selected at deployment. A caller cannot choose an arbitrary token per escrow. The deployment script requires the configured token address to contain contract code. This does not establish that the token is safe, stable, redeemable or appropriate; the token issuer, admin powers, freeze/blacklist behavior and chain-specific address must be reviewed before deployment.\n\n## Planned modules
 
 - Milestone escrow with staged acceptance and release.
 - Split settlement with explicit recipient shares and rounding rules.
