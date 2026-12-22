@@ -4,11 +4,11 @@ TOJO is a proposed non-custodial programmable payment platform focused on escrow
 
 ## Current milestone
 
-This repository starts with an experimental ERC-20 escrow prototype for Base Sepolia testnet. It is not audited and is not suitable for real funds.
+This repository contains an experimental ERC-20 escrow prototype for Base Sepolia testnet. Payment release requires two independent on-chain confirmations: the buyer confirms product receipt and the seller confirms delivery. Either may confirm first, but neither confirmation alone releases funds. A dispute keeps funds locked until the arbitrator resolves it; buyer silence never causes automatic release. This code is not audited and is not suitable for real funds.
 
 ## Planned modules
 
-- TOJO Escrow: buyer/seller funds held until acceptance, timeout or dispute resolution.
+- TOJO Escrow: mutual buyer/seller confirmation, dispute handling and deadline-based buyer refunds.
 - TOJO Milestones: staged payments released as milestones are accepted.
 - TOJO Split Payments: one payment distributed to multiple recipients.
 - TOJO Wallet experience: connect an existing self-custody wallet; TOJO never collects private keys.
@@ -30,6 +30,6 @@ Install Foundry and OpenZeppelin Contracts, then run:
 
 ## Safety
 
-Experimental code only. Do not deposit real funds or deploy to mainnet. Before production: independent audits, fuzz/invariant testing, dispute governance, legal/regulatory review, monitoring and incident response are required. A blockchain cannot independently verify physical delivery or off-chain facts.
+Experimental code only. Do not deposit real funds or deploy to mainnet. Before production: independent audits, fuzz/invariant testing, dispute governance, legal/regulatory review, monitoring and incident response are required. A blockchain cannot independently verify physical delivery or receipt.
 
 No native TOJO token is being launched in this milestone; the prototype uses an ERC-20 payment asset interface instead of introducing a speculative token.
