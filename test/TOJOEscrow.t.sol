@@ -26,8 +26,8 @@ contract TOJOEscrowTest is Test {
         registry = new TOJOArbitratorRegistry(address(this));
         registry.registerArbitrator(arbitrator, keccak256("primary profile"));
         registry.registerArbitrator(backupArbitrator, keccak256("backup profile"));
-        escrow = new TOJOEscrow(registry);
         token = new MockUSDC();
+        escrow = new TOJOEscrow(registry, token);
         token.mint(buyer, AMOUNT * 5);
         vm.prank(buyer);
         token.approve(address(escrow), type(uint256).max);
