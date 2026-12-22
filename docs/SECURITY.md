@@ -31,7 +31,7 @@ TOJO's registry approval is an eligibility check, not a guarantee that every dec
 - Seller sees the arbitrators' public profiles and conflict declarations and must accept the exact addresses and transaction terms before funding.
 - Either party can reject the proposed arbitrators before funding. The buyer must submit a new proposal; no funds are locked by rejection.
 - The primary and backup must be different wallets and neither may be the buyer or seller.
-- Before reviewing evidence, each arbitrator must disclose any case-specific conflict. If a conflict exists, the arbitrator must recuse. The current prototype does not implement on-chain recusal or replacement; production must provide a mutually accepted replacement path.
+- Before reviewing evidence, each arbitrator must disclose any case-specific conflict. If a conflict exists, the arbitrator must recuse. The contract implements on-chain recusal and replacement: either assigned arbitrator may recuse during a dispute, which voids any provisional decision. Both buyer and seller must approve the exact same replacement primary/backup pair from the active registry. A replacement cannot be installed by one party alone.
 - No arbitrator should accept gifts, side payments, instructions or contingent compensation from either party. Any permitted fixed fee must be disclosed before acceptance and must not depend on who wins.
 
 ## Case procedure and decision standard
@@ -42,8 +42,8 @@ TOJO's registry approval is an eligibility check, not a guarantee that every dec
 4. Evidence should be relevant, time-stamped where possible, attributable to its source and shared with both parties. Personal data should be minimized and access controlled.
 5. Each party must have a fair opportunity to respond. The arbitrator must assess the agreed order terms, transaction records, delivery/receipt evidence and applicable published rules.
 6. The arbitrator issues a reasoned decision stating the facts relied on, rule applied, outcome and any disclosed conflict/recusal.
-7. The primary arbitrator can decide immediately in the prototype. If the primary has not decided within seven days after the dispute opens, the backup can decide.
-8. A decision sends the full escrow amount either to the seller or back to the buyer. The contract prevents a second resolution after the first valid resolution.
+7. The primary may submit a provisional first-instance decision. If the primary has not decided within seven days after the dispute opens, the backup may submit the provisional decision. If either arbitrator recuses, both parties must approve a fresh active pair before a decision can be submitted.\n8. The losing party may file one appeal within three days by posting a bond equal to 2% of the escrow amount (minimum one token base unit). The other arbitrator hears the appeal and issues the final outcome. If the appeal changes the outcome, the bond is returned to the appellant; otherwise it is paid to the other party.\n9. If no appeal is filed, anyone may finalize the provisional outcome after the three-day appeal window. Funds remain locked during this period.
+8. A final decision sends the escrow amount either to the seller or back to the buyer. The contract prevents a second resolution after final settlement.
 
 The seven-day backup delay is a prototype service window, not a legal standard. Production should publish case deadlines, extensions, holiday rules, evidence formats, translation arrangements and notification obligations.
 
@@ -59,7 +59,7 @@ The seven-day backup delay is a prototype service window, not a legal standard. 
 
 ## Appeals and deadlock: production requirement
 
-The current prototype has no appeal mechanism. It also has no automatic timeout settlement if both arbitrators fail to act. This is deliberate: automatically sending disputed funds to either side could be unfair. Before real-money use, TOJO must define and implement a review/appeal route, arbitrator recusal/replacement, deadlock handling and an emergency process that cannot be abused to seize funds. Any appeal design must specify whether funds remain locked during review, who can hear the appeal, whether a bond or fee applies, and how to prevent repeat appeals or griefing.
+The prototype now has a single appeal, provisional decision window, appeal bond, arbitrator recusal and mutually approved replacement. It deliberately has no automatic timeout settlement if both arbitrators fail to act or the parties cannot agree on replacements. This avoids automatically sending disputed funds to either side. In that deadlock, funds remain locked until both parties approve an active replacement panel or otherwise resolve the matter under an externally agreed lawful process. A production service must provide escalation, communications and legally reviewed dispute procedures without unilateral custody or arbitrary settlement.
 
 ## Current on-chain controls
 
@@ -68,7 +68,7 @@ The current prototype has no appeal mechanism. It also has no automatic timeout 
 - Escrow accepts only currently active registered primary and backup arbitrators at proposal, seller acceptance and funding.
 - Once funded, later suspension does not disable the selected arbitrators from resolving that existing escrow.
 - Seller accepts exact terms and arbitrator addresses before buyer funding.
-- Primary arbitrator can resolve; backup can resolve after seven days if unresolved.
+- Primary submits a provisional decision; backup may submit after seven days if the primary has not acted. Either arbitrator can recuse; both parties must approve the same active replacement pair before adjudication continues.\n- One appeal is available to the losing party within three days, with a 2% bond. The other arbitrator decides the appeal; a changed outcome returns the bond, while an unchanged outcome awards it to the other party.\n- Unappealed provisional decisions can be finalized by anyone after three days. No automatic deadlock payout exists; funds remain locked if no valid panel can be agreed.
 - Only buyer/seller submit evidence hashes; evidence content remains off-chain.
 - SafeERC20, ReentrancyGuard, exact inbound token amount and state-before-transfer patterns are used.
 
@@ -77,7 +77,7 @@ The current prototype has no appeal mechanism. It also has no automatic timeout 
 - Independent audit and remediation; do not treat passing unit tests as an audit.
 - Fuzz and invariant testing across all escrow state transitions, token edge cases and adversarial call sequences.
 - Review registry-owner powers, multisig threshold, timelock/change notice and key compromise procedures.
-- Implement appeals, recusal/replacement, case portal privacy, evidence retention and dispute service-level monitoring.
+- Extend and independently review the appeal/replacement mechanism, case portal privacy, evidence retention and dispute service-level monitoring. The current single appeal and mutual-replacement flow is a prototype control, not a complete legal arbitration framework.
 - Restrict supported token contracts through a reviewed allowlist.
 - Public testnet trial, incident response, monitoring and operational drills.
 - Legal/regulatory review for every launch jurisdiction, including arbitration enforceability, consumer rights, sanctions and payment/stablecoin rules.
