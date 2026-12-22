@@ -1,0 +1,34 @@
+# TOJO Payment Network
+
+TOJO is a proposed non-custodial programmable payment platform focused on escrow, milestone settlement, split payments and cross-border transfers.
+
+## Current milestone
+
+This repository starts with an experimental ERC-20 escrow prototype for Base Sepolia testnet. It is not audited and is not suitable for real funds.
+
+## Planned modules
+
+- TOJO Escrow: buyer/seller funds held until acceptance, timeout or dispute resolution.
+- TOJO Milestones: staged payments released as milestones are accepted.
+- TOJO Split Payments: one payment distributed to multiple recipients.
+- TOJO Wallet experience: connect an existing self-custody wallet; TOJO never collects private keys.
+- TOJO Business: payment links, invoices and merchant workflows.
+- TOJO Global: stablecoin cross-border flows, subject to supported jurisdictions and compliance requirements.
+
+## Stack direction
+
+Solidity 0.8.24, OpenZeppelin Contracts, Foundry, Base Sepolia for early testing. A React/Next.js wallet-connected client will follow after contract behavior is tested.
+
+## Local development
+
+Install Foundry and OpenZeppelin Contracts, then run:
+
+    forge install OpenZeppelin/openzeppelin-contracts
+    forge test
+    forge build
+
+## Safety
+
+Experimental code only. Do not deposit real funds or deploy to mainnet. Before production: independent audits, fuzz/invariant testing, dispute governance, legal/regulatory review, monitoring and incident response are required. A blockchain cannot independently verify physical delivery or off-chain facts.
+
+No native TOJO token is being launched in this milestone; the prototype uses an ERC-20 payment asset interface instead of introducing a speculative token.
