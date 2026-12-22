@@ -39,6 +39,7 @@ contract TOJOEscrow is ReentrancyGuard {
     error InvalidStatus();
     error DeadlinePassed();
     error ReviewPeriodExpired();
+    error ReviewPeriodActive();
 
     event EscrowCreated(uint256 indexed escrowId, address indexed buyer, address indexed seller, address token, uint256 amount, uint64 deliveryDeadline, uint64 reviewPeriod);
     event DeliveryMarked(uint256 indexed escrowId, uint64 deliveredAt);
@@ -120,6 +121,10 @@ contract TOJOEscrow is ReentrancyGuard {
         if (e.sellerDelivered && msg.sender == e.buyer &&
             block.timestamp > uint256(e.deliveredAt) + e.reviewPeriod) {
             revert ReviewPeriodExpired();
+        }
+        if (msg.sender == e.seller &&
+            (!e.sellerDelivered || block.timestamp <= uint256(e.deliveredAt) + e.reviewPeriod)) {
+            revert ReviewPeriodActive();
         }
         e.status = Status.Disputed;
         emit DisputeOpened(escrowId, msg.sender);
