@@ -8,7 +8,7 @@ The independent reviewer should examine, at minimum:
 - src/TOJOArbitratorRegistry.sol
 - src/interfaces/ITOJOArbitratorRegistry.sol
 - script/Deploy.s.sol
-- all tests under test/
+- all tests under test/, including test/TOJOEscrowAdversarial.t.sol
 - deployment configuration and governance documents
 
 ## Critical properties to verify
@@ -23,6 +23,22 @@ The independent reviewer should examine, at minimum:
 8. Registry administration cannot transfer escrow principal or change the immutable supported token.
 9. Recusal, replacement, backup timing and appeal transitions cannot produce double settlement or unauthorized settlement.
 10. Integer bounds, timestamp boundaries, zero addresses and unusual ERC-20 return behavior are handled safely.
+
+## Adversarial regression scenarios
+
+The test suite includes mock-based scenarios for:
+
+- Appeal bond return when an appeal changes the outcome.
+- Appeal bond transfer to the opposing party when an appeal preserves the outcome.
+- Appeal authorization and expiry.
+- Provisional-decision clearing on recusal, mutual replacement agreement and rejection of stale arbitrator decisions.
+- Delivery at the exact deadline versus after the deadline.
+- Rejection of inbound fee-on-transfer tokens when the escrow receives less than the agreed amount.
+- A callback token attempting to re-enter during funding.
+- Repeated release attempts after a terminal state.
+- Unauthorized dispute decision attempts.
+
+The tests are not exhaustive. The reviewer must independently design attacks and assess malicious token behavior, multiple simultaneous escrows, aggregate bond accounting, stateful sequences, denial of service and liveness risks.
 
 ## Known trust assumptions and unresolved questions
 
