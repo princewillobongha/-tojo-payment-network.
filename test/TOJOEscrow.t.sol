@@ -319,6 +319,71 @@ contract TOJOEscrowTest is Test {
         escrow.openDispute(id);
     }
 
+    function testNeitherPartyCanOpenDisputeBeforeAnyConfirmation() public {
+        uint256 id = _create();
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
+        escrow.openDispute(id);
+        vm.prank(seller);
+        vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
+        escrow.openDispute(id);
+    }
+
+    function testSellerCannotEscalateDuringBuyerReviewPeriod() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(seller);
+        vm.expectRevert(TOJOEscrow.ReviewPeriodActive.selector);
+        escrow.openDispute(id);
+    }
+
+    function testNonPartyCannotOpenDispute() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(address(0xBAD));
+        vm.expectRevert(TOJOEscrow.Unauthorized.selector);
+        escrow.openDispute(id);
+    }
+
+    function testDisputedEscrowCannotUseOrdinaryDeadlineRefund() public {
+        uint256 id = _create();
+        vm.prank(buyer);
+        escrow.confirmReceipt(id);
+        vm.warp(block.timestamp + 7 days + 1);
+        vm.prank(seller);
+        escrow.openDispute(id);
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.InvalidStatus.selector);
+        escrow.refundAfterDeadline(id);
+        assertEq(token.balanceOf(address(escrow)), AMOUNT);
+    }
+
+    function testBackupCanResolveInSellersFavorAfterSevenDays() public {
+        uint256 id = _create();
+        vm.prank(seller);
+        escrow.markDelivered(id);
+        vm.prank(buyer);
+        escrow.openDispute(id);
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(backupArbitrator);
+        escrow.resolveDispute(id, true);
+        assertEq(token.balanceOf(seller), AMOUNT);
+        assertEq(token.balanceOf(address(escrow)), 0);
+        assertEq(uint256(escrow.getEscrow(id).status), uint256(TOJOEscrow.Status.Released));
+    }
+
+    function testSuspendedArbitratorCannotBeSelectedAfterSuspension() public {
+        registry.suspendArbitrator(backupArbitrator, keccak256("performance investigation"));
+        vm.prank(buyer);
+        vm.expectRevert(TOJOEscrow.ArbitratorNotApproved.selector);
+        escrow.proposeEscrow(
+            seller, arbitrator, backupArbitrator, token, AMOUNT,
+            uint64(block.timestamp + 7 days), 2 days, uint64(block.timestamp + 1 days)
+        );
+    }
+
     function testOnlyBuyerCanConfirmReceipt() public {
         uint256 id = _create();
         vm.prank(seller);
