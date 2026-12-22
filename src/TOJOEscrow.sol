@@ -7,15 +7,17 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {ITOJOArbitratorRegistry} from "./interfaces/ITOJOArbitratorRegistry.sol";
 
 /// @title TOJOEscrow
-/// @notice Experimental non-custodial ERC-20 escrow with seller-approved arbitrators.
-/// @dev Prototype only. Not audited and not suitable for real funds.
+/// @notice Experimental non-custodial ERC-20 escrow with mutually approved arbitration governance.
+/// @dev Testnet prototype only. Not audited and not suitable for real funds.
 contract TOJOEscrow is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint64 public constant BACKUP_ARBITRATION_DELAY = 7 days;
+    uint64 public constant APPEAL_PERIOD = 3 days;
+    uint16 public constant APPEAL_BOND_BPS = 200; // 2% of the escrow amount
     ITOJOArbitratorRegistry public immutable arbitratorRegistry;
 
-    enum Status { Proposed, Accepted, Funded, Delivered, Disputed, Released, Refunded, Cancelled }
+    enum Status { Proposed, Accepted, Funded, Delivered, Disputed, DecisionPending, Released, Refunded, Cancelled }
 
     struct Escrow {
         address buyer;
@@ -34,6 +36,18 @@ contract TOJOEscrow is ReentrancyGuard {
         bool buyerReceived;
         bool sellerDelivered;
         Status status;
+        bool primaryRecused;
+        bool backupRecused;
+        address decisionBy;
+        uint64 decisionAt;
+        bool proposedReleaseToSeller;
+        bool appealFiled;
+        address appealBy;
+        uint256 appealBond;
+        address replacementPrimary;
+        address replacementBackup;
+        bool buyerApprovedReplacement;
+        bool sellerApprovedReplacement;
     }
 
     uint256 public nextEscrowId = 1;
@@ -52,6 +66,13 @@ contract TOJOEscrow is ReentrancyGuard {
     error EmptyEvidence();
     error BackupArbitrationNotReady();
     error ArbitratorNotApproved();
+    error ArbitratorNotEligible();
+    error AppealNotAvailable();
+    error AppealPeriodActive();
+    error AppealPeriodExpired();
+    error ReplacementMismatch();
+    error ReplacementNotReady();
+    error AlreadyRecused();
 
     event EscrowProposed(uint256 indexed escrowId, address indexed buyer, address indexed seller, address arbitrator, address backupArbitrator, address token, uint256 amount, uint64 proposalExpiry);
     event EscrowAccepted(uint256 indexed escrowId, address indexed seller);
@@ -61,6 +82,12 @@ contract TOJOEscrow is ReentrancyGuard {
     event BuyerReceiptConfirmed(uint256 indexed escrowId);
     event DisputeOpened(uint256 indexed escrowId, address indexed openedBy, uint64 disputedAt);
     event DisputeEvidenceSubmitted(uint256 indexed escrowId, address indexed submittedBy, bytes32 evidenceHash);
+    event ArbitratorRecused(uint256 indexed escrowId, address indexed arbitrator);
+    event ReplacementApproval(uint256 indexed escrowId, address indexed party, address primary, address backup);
+    event ArbitratorsReplaced(uint256 indexed escrowId, address oldPrimary, address oldBackup, address newPrimary, address newBackup);
+    event ProvisionalDecision(uint256 indexed escrowId, address indexed arbitrator, bool releaseToSeller, uint64 appealDeadline);
+    event AppealFiled(uint256 indexed escrowId, address indexed appellant, uint256 bond);
+    event AppealDecision(uint256 indexed escrowId, address indexed arbitrator, bool releaseToSeller, bool changedOutcome);
     event EscrowReleased(uint256 indexed escrowId, address indexed recipient, uint256 amount);
     event EscrowRefunded(uint256 indexed escrowId, address indexed recipient, uint256 amount);
     event DisputeResolved(uint256 indexed escrowId, address indexed resolver, bool releaseToSeller);
@@ -70,90 +97,55 @@ contract TOJOEscrow is ReentrancyGuard {
         arbitratorRegistry = registry_;
     }
 
-    /// @notice Buyer proposes exact terms and arbitrators. No funds move at this stage.
-    /// @dev Seller must accept these exact terms before the buyer can fund the escrow.
     function proposeEscrow(
-        address seller,
-        address arbitrator,
-        address backupArbitrator,
-        IERC20 token,
-        uint256 amount,
-        uint64 deliveryDeadline,
-        uint64 reviewPeriod,
-        uint64 proposalExpiry
+        address seller, address arbitrator, address backupArbitrator, IERC20 token,
+        uint256 amount, uint64 deliveryDeadline, uint64 reviewPeriod, uint64 proposalExpiry
     ) external returns (uint256 escrowId) {
-        if (
-            seller == address(0) || arbitrator == address(0) ||
-            backupArbitrator == address(0) || address(token) == address(0)
-        ) revert InvalidAddress();
-        if (
-            seller == msg.sender || arbitrator == msg.sender ||
-            backupArbitrator == msg.sender || arbitrator == seller ||
-            backupArbitrator == seller || arbitrator == backupArbitrator
-        ) revert InvalidAddress();
+        if (seller == address(0) || arbitrator == address(0) || backupArbitrator == address(0) || address(token) == address(0)) revert InvalidAddress();
+        if (seller == msg.sender || arbitrator == msg.sender || backupArbitrator == msg.sender || arbitrator == seller || backupArbitrator == seller || arbitrator == backupArbitrator) revert InvalidAddress();
         if (amount == 0) revert InvalidAmount();
-        if (deliveryDeadline <= block.timestamp || proposalExpiry <= block.timestamp ||
-            proposalExpiry >= deliveryDeadline) revert InvalidDeadline();
+        if (deliveryDeadline <= block.timestamp || proposalExpiry <= block.timestamp || proposalExpiry >= deliveryDeadline) revert InvalidDeadline();
         if (reviewPeriod == 0) revert InvalidReviewPeriod();
-        if (!arbitratorRegistry.isActive(arbitrator) || !arbitratorRegistry.isActive(backupArbitrator)) {
-            revert ArbitratorNotApproved();
-        }
+        if (!arbitratorRegistry.isActive(arbitrator) || !arbitratorRegistry.isActive(backupArbitrator)) revert ArbitratorNotApproved();
 
         escrowId = nextEscrowId++;
-        escrows[escrowId] = Escrow({
-            buyer: msg.sender,
-            seller: seller,
-            arbitrator: arbitrator,
-            backupArbitrator: backupArbitrator,
-            token: token,
-            amount: amount,
-            deliveryDeadline: deliveryDeadline,
-            reviewPeriod: reviewPeriod,
-            proposalExpiry: proposalExpiry,
-            deliveredAt: 0,
-            disputedAt: 0,
-            buyerEvidenceHash: bytes32(0),
-            sellerEvidenceHash: bytes32(0),
-            buyerReceived: false,
-            sellerDelivered: false,
-            status: Status.Proposed
-        });
-
+        Escrow storage e = escrows[escrowId];
+        e.buyer = msg.sender;
+        e.seller = seller;
+        e.arbitrator = arbitrator;
+        e.backupArbitrator = backupArbitrator;
+        e.token = token;
+        e.amount = amount;
+        e.deliveryDeadline = deliveryDeadline;
+        e.reviewPeriod = reviewPeriod;
+        e.proposalExpiry = proposalExpiry;
+        e.status = Status.Proposed;
         emit EscrowProposed(escrowId, msg.sender, seller, arbitrator, backupArbitrator, address(token), amount, proposalExpiry);
     }
 
-    /// @notice Only the named seller can accept the proposed amount, asset, deadlines and both arbitrators.
     function acceptEscrow(uint256 escrowId) external {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.seller) revert Unauthorized();
         if (e.status != Status.Proposed) revert InvalidStatus();
         if (block.timestamp > e.proposalExpiry) revert DeadlinePassed();
-        if (!arbitratorRegistry.isActive(e.arbitrator) || !arbitratorRegistry.isActive(e.backupArbitrator)) {
-            revert ArbitratorNotApproved();
-        }
+        _requireActivePair(e.arbitrator, e.backupArbitrator);
         e.status = Status.Accepted;
         emit EscrowAccepted(escrowId, msg.sender);
     }
 
-    /// @notice Buyer funds only after seller acceptance. The contract pulls the exact proposed amount.
     function fundEscrow(uint256 escrowId) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer) revert Unauthorized();
         if (e.status != Status.Accepted) revert InvalidStatus();
         if (block.timestamp > e.proposalExpiry) revert DeadlinePassed();
-        if (!arbitratorRegistry.isActive(e.arbitrator) || !arbitratorRegistry.isActive(e.backupArbitrator)) {
-            revert ArbitratorNotApproved();
-        }
-
-        uint256 balanceBefore = e.token.balanceOf(address(this));
+        _requireActivePair(e.arbitrator, e.backupArbitrator);
+        uint256 beforeBalance = e.token.balanceOf(address(this));
         e.token.safeTransferFrom(msg.sender, address(this), e.amount);
-        if (e.token.balanceOf(address(this)) - balanceBefore != e.amount) revert InvalidAmount();
-
+        if (e.token.balanceOf(address(this)) - beforeBalance != e.amount) revert InvalidAmount();
         e.status = Status.Funded;
         emit EscrowCreated(escrowId, e.buyer, e.seller, address(e.token), e.amount, e.deliveryDeadline, e.reviewPeriod);
     }
 
-    /// @notice Buyer may cancel before funding; no escrowed funds exist to refund.
     function cancelProposal(uint256 escrowId) external {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer) revert Unauthorized();
@@ -162,7 +154,6 @@ contract TOJOEscrow is ReentrancyGuard {
         emit EscrowCancelled(escrowId);
     }
 
-    /// @notice Anyone may close an un-funded proposal after its acceptance/funding window expires.
     function expireProposal(uint256 escrowId) external {
         Escrow storage e = _getEscrow(escrowId);
         if (e.status != Status.Proposed && e.status != Status.Accepted) revert InvalidStatus();
@@ -171,14 +162,12 @@ contract TOJOEscrow is ReentrancyGuard {
         emit EscrowCancelled(escrowId);
     }
 
-    /// @notice Seller confirms delivery. This is an assertion, not independent proof.
     function markDelivered(uint256 escrowId) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.seller) revert Unauthorized();
         if (e.status != Status.Funded && e.status != Status.Delivered) revert InvalidStatus();
         if (e.sellerDelivered) revert InvalidStatus();
         if (block.timestamp > e.deliveryDeadline) revert DeadlinePassed();
-
         e.sellerDelivered = true;
         e.deliveredAt = uint64(block.timestamp);
         e.status = Status.Delivered;
@@ -186,60 +175,42 @@ contract TOJOEscrow is ReentrancyGuard {
         _releaseIfBothConfirmed(escrowId, e);
     }
 
-    /// @notice Buyer confirms that the product/service has been received.
     function confirmReceipt(uint256 escrowId) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer) revert Unauthorized();
         if (e.status != Status.Funded && e.status != Status.Delivered) revert InvalidStatus();
         if (e.buyerReceived) revert InvalidStatus();
-
         e.buyerReceived = true;
         emit BuyerReceiptConfirmed(escrowId);
         _releaseIfBothConfirmed(escrowId, e);
     }
 
-    /// @notice Either party can open a dispute after at least one party has confirmed.
-    /// @dev Buyer has the review period after seller delivery; seller can escalate after it expires.
     function openDispute(uint256 escrowId) external {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer && msg.sender != e.seller) revert Unauthorized();
         if (e.status != Status.Funded && e.status != Status.Delivered) revert InvalidStatus();
         if (!e.buyerReceived && !e.sellerDelivered) revert InvalidStatus();
-        if (e.sellerDelivered && msg.sender == e.buyer &&
-            block.timestamp > uint256(e.deliveredAt) + e.reviewPeriod) {
-            revert ReviewPeriodExpired();
-        }
+        if (e.sellerDelivered && msg.sender == e.buyer && block.timestamp > uint256(e.deliveredAt) + e.reviewPeriod) revert ReviewPeriodExpired();
         if (msg.sender == e.seller) {
             if (e.sellerDelivered) {
-                if (block.timestamp <= uint256(e.deliveredAt) + e.reviewPeriod) {
-                    revert ReviewPeriodActive();
-                }
-            } else if (!e.buyerReceived || block.timestamp <= e.deliveryDeadline) {
-                revert ReviewPeriodActive();
-            }
+                if (block.timestamp <= uint256(e.deliveredAt) + e.reviewPeriod) revert ReviewPeriodActive();
+            } else if (!e.buyerReceived || block.timestamp <= e.deliveryDeadline) revert ReviewPeriodActive();
         }
         e.status = Status.Disputed;
         e.disputedAt = uint64(block.timestamp);
         emit DisputeOpened(escrowId, msg.sender, e.disputedAt);
     }
 
-    /// @notice Either party can anchor evidence by submitting its content hash while a dispute is open.
-    /// @dev Store actual evidence off-chain; never put private personal data directly on-chain.
     function submitEvidence(uint256 escrowId, bytes32 evidenceHash) external {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer && msg.sender != e.seller) revert Unauthorized();
-        if (e.status != Status.Disputed) revert InvalidStatus();
+        if (e.status != Status.Disputed && e.status != Status.DecisionPending) revert InvalidStatus();
         if (evidenceHash == bytes32(0)) revert EmptyEvidence();
-
-        if (msg.sender == e.buyer) {
-            e.buyerEvidenceHash = evidenceHash;
-        } else {
-            e.sellerEvidenceHash = evidenceHash;
-        }
+        if (msg.sender == e.buyer) e.buyerEvidenceHash = evidenceHash;
+        else e.sellerEvidenceHash = evidenceHash;
         emit DisputeEvidenceSubmitted(escrowId, msg.sender, evidenceHash);
     }
 
-    /// @notice Buyer may reclaim funds if seller missed the deadline and neither party confirmed.
     function refundAfterDeadline(uint256 escrowId) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer) revert Unauthorized();
@@ -250,33 +221,154 @@ contract TOJOEscrow is ReentrancyGuard {
         emit EscrowRefunded(escrowId, e.buyer, e.amount);
     }
 
-    /// @notice Primary arbitrator can resolve immediately; backup can resolve after seven days.
-    function resolveDispute(uint256 escrowId, bool releaseToSeller) external nonReentrant {
+    /// @notice An assigned arbitrator may recuse at any point during an open dispute.
+    /// Recusal voids any provisional decision and requires both parties to approve replacements.
+    function recuse(uint256 escrowId) external {
+        Escrow storage e = _getEscrow(escrowId);
+        if (e.status != Status.Disputed && e.status != Status.DecisionPending) revert InvalidStatus();
+        if (msg.sender == e.arbitrator) {
+            if (e.primaryRecused) revert AlreadyRecused();
+            e.primaryRecused = true;
+        } else if (msg.sender == e.backupArbitrator) {
+            if (e.backupRecused) revert AlreadyRecused();
+            e.backupRecused = true;
+        } else revert Unauthorized();
+        _clearDecision(e);
+        emit ArbitratorRecused(escrowId, msg.sender);
+    }
+
+    /// @notice Either party proposes the same replacement pair; the other party must approve it.
+    function approveReplacement(uint256 escrowId, address newPrimary, address newBackup) external {
         Escrow storage e = _getEscrow(escrowId);
         if (e.status != Status.Disputed) revert InvalidStatus();
+        if (msg.sender != e.buyer && msg.sender != e.seller) revert Unauthorized();
+        if (newPrimary == address(0) || newBackup == address(0) || newPrimary == newBackup ||
+            newPrimary == e.buyer || newPrimary == e.seller || newBackup == e.buyer || newBackup == e.seller) revert InvalidAddress();
+        _requireActivePair(newPrimary, newBackup);
 
-        if (msg.sender == e.arbitrator) {
-            // Primary arbitrator is authorized immediately.
-        } else if (msg.sender == e.backupArbitrator) {
-            if (block.timestamp < uint256(e.disputedAt) + BACKUP_ARBITRATION_DELAY) {
-                revert BackupArbitrationNotReady();
-            }
-        } else {
-            revert Unauthorized();
+        if (e.replacementPrimary == address(0)) {
+            e.replacementPrimary = newPrimary;
+            e.replacementBackup = newBackup;
+        } else if (e.replacementPrimary != newPrimary || e.replacementBackup != newBackup) {
+            revert ReplacementMismatch();
         }
 
+        if (msg.sender == e.buyer) e.buyerApprovedReplacement = true;
+        else e.sellerApprovedReplacement = true;
+        emit ReplacementApproval(escrowId, msg.sender, newPrimary, newBackup);
+
+        if (e.buyerApprovedReplacement && e.sellerApprovedReplacement) {
+            address oldPrimary = e.arbitrator;
+            address oldBackup = e.backupArbitrator;
+            e.arbitrator = newPrimary;
+            e.backupArbitrator = newBackup;
+            e.primaryRecused = false;
+            e.backupRecused = false;
+            e.replacementPrimary = address(0);
+            e.replacementBackup = address(0);
+            e.buyerApprovedReplacement = false;
+            e.sellerApprovedReplacement = false;
+            e.disputedAt = uint64(block.timestamp);
+            emit ArbitratorsReplaced(escrowId, oldPrimary, oldBackup, newPrimary, newBackup);
+        }
+    }
+
+    /// @notice First-instance decision. Funds stay locked for the appeal window.
+    function submitDecision(uint256 escrowId, bool releaseToSeller) external {
+        Escrow storage e = _getEscrow(escrowId);
+        if (e.status != Status.Disputed) revert InvalidStatus();
+        _requireDecisionAuthority(e, msg.sender);
+        e.status = Status.DecisionPending;
+        e.decisionBy = msg.sender;
+        e.decisionAt = uint64(block.timestamp);
+        e.proposedReleaseToSeller = releaseToSeller;
+        emit ProvisionalDecision(escrowId, msg.sender, releaseToSeller, uint64(block.timestamp + APPEAL_PERIOD));
+    }
+
+    /// @notice Losing party may file one appeal with a 2% bond before the appeal window closes.
+    function fileAppeal(uint256 escrowId) external nonReentrant {
+        Escrow storage e = _getEscrow(escrowId);
+        if (e.status != Status.DecisionPending || e.appealFiled) revert AppealNotAvailable();
+        if (block.timestamp > uint256(e.decisionAt) + APPEAL_PERIOD) revert AppealPeriodExpired();
+        address losingParty = e.proposedReleaseToSeller ? e.buyer : e.seller;
+        if (msg.sender != losingParty) revert Unauthorized();
+        uint256 bond = (e.amount * APPEAL_BOND_BPS) / 10_000;
+        if (bond == 0) bond = 1;
+        uint256 beforeBalance = e.token.balanceOf(address(this));
+        e.token.safeTransferFrom(msg.sender, address(this), bond);
+        if (e.token.balanceOf(address(this)) - beforeBalance != bond) revert InvalidAmount();
+        e.appealFiled = true;
+        e.appealBy = msg.sender;
+        e.appealBond = bond;
+        emit AppealFiled(escrowId, msg.sender, bond);
+    }
+
+    /// @notice Alternate arbitrator hears the single appeal; their ruling is final.
+    function decideAppeal(uint256 escrowId, bool releaseToSeller) external nonReentrant {
+        Escrow storage e = _getEscrow(escrowId);
+        if (e.status != Status.DecisionPending || !e.appealFiled) revert AppealNotAvailable();
+        address appealArbitrator = _otherEligibleArbitrator(e, e.decisionBy);
+        if (msg.sender != appealArbitrator) revert Unauthorized();
+        bool changed = releaseToSeller != e.proposedReleaseToSeller;
+        address appellant = e.appealBy;
+        uint256 bond = e.appealBond;
+        e.appealBond = 0;
+        _settle(escrowId, e, releaseToSeller, msg.sender);
+        if (changed) e.token.safeTransfer(appellant, bond);
+        else e.token.safeTransfer(appellant == e.buyer ? e.seller : e.buyer, bond);
+        emit AppealDecision(escrowId, msg.sender, releaseToSeller, changed);
+    }
+
+    /// @notice Anyone may finalize an unappealed provisional decision after the appeal window.
+    function finalizeDecision(uint256 escrowId) external nonReentrant {
+        Escrow storage e = _getEscrow(escrowId);
+        if (e.status != Status.DecisionPending || e.appealFiled) revert InvalidStatus();
+        if (block.timestamp <= uint256(e.decisionAt) + APPEAL_PERIOD) revert AppealPeriodActive();
+        _settle(escrowId, e, e.proposedReleaseToSeller, e.decisionBy);
+    }
+
+    function getEscrow(uint256 escrowId) external view returns (Escrow memory) {
+        return _getEscrow(escrowId);
+    }
+
+    function _requireDecisionAuthority(Escrow storage e, address caller) internal view {
+        if (caller == e.arbitrator && !e.primaryRecused) return;
+        if (caller == e.backupArbitrator && !e.backupRecused) {
+            if (!e.primaryRecused && block.timestamp < uint256(e.disputedAt) + BACKUP_ARBITRATION_DELAY) revert BackupArbitrationNotReady();
+            return;
+        }
+        revert ArbitratorNotEligible();
+    }
+
+    function _otherEligibleArbitrator(Escrow storage e, address firstDecisionMaker) internal view returns (address) {
+        if (firstDecisionMaker == e.arbitrator && !e.backupRecused) return e.backupArbitrator;
+        if (firstDecisionMaker == e.backupArbitrator && !e.primaryRecused) return e.arbitrator;
+        revert ReplacementNotReady();
+    }
+
+    function _settle(uint256 escrowId, Escrow storage e, bool releaseToSeller, address resolver) internal {
         if (releaseToSeller) {
-            _release(escrowId, e);
+            e.status = Status.Released;
+            e.token.safeTransfer(e.seller, e.amount);
+            emit EscrowReleased(escrowId, e.seller, e.amount);
         } else {
             e.status = Status.Refunded;
             e.token.safeTransfer(e.buyer, e.amount);
             emit EscrowRefunded(escrowId, e.buyer, e.amount);
         }
-        emit DisputeResolved(escrowId, msg.sender, releaseToSeller);
+        emit DisputeResolved(escrowId, resolver, releaseToSeller);
     }
 
-    function getEscrow(uint256 escrowId) external view returns (Escrow memory) {
-        return _getEscrow(escrowId);
+    function _clearDecision(Escrow storage e) internal {
+        if (e.status == Status.DecisionPending) {
+            e.status = Status.Disputed;
+            e.decisionBy = address(0);
+            e.decisionAt = 0;
+            e.proposedReleaseToSeller = false;
+            e.appealFiled = false;
+            e.appealBy = address(0);
+            e.appealBond = 0;
+        }
     }
 
     function _releaseIfBothConfirmed(uint256 escrowId, Escrow storage e) internal {
@@ -287,6 +379,10 @@ contract TOJOEscrow is ReentrancyGuard {
         e.status = Status.Released;
         e.token.safeTransfer(e.seller, e.amount);
         emit EscrowReleased(escrowId, e.seller, e.amount);
+    }
+
+    function _requireActivePair(address primary, address backup) internal view {
+        if (!arbitratorRegistry.isActive(primary) || !arbitratorRegistry.isActive(backup)) revert ArbitratorNotApproved();
     }
 
     function _getEscrow(uint256 escrowId) internal view returns (Escrow storage e) {
