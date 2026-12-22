@@ -6,10 +6,12 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /// @title TOJOEscrow
-/// @notice Experimental non-custodial ERC-20 escrow requiring mutual delivery confirmation.
+/// @notice Experimental non-custodial ERC-20 escrow with mutual confirmation and two-level arbitration.
 /// @dev Prototype only. Not audited and not suitable for real funds.
 contract TOJOEscrow is ReentrancyGuard {
     using SafeERC20 for IERC20;
+
+    uint64 public constant BACKUP_ARBITRATION_DELAY = 7 days;
 
     enum Status { Funded, Delivered, Disputed, Released, Refunded }
 
@@ -17,11 +19,15 @@ contract TOJOEscrow is ReentrancyGuard {
         address buyer;
         address seller;
         address arbitrator;
+        address backupArbitrator;
         IERC20 token;
         uint256 amount;
         uint64 deliveryDeadline;
         uint64 reviewPeriod;
         uint64 deliveredAt;
+        uint64 disputedAt;
+        bytes32 buyerEvidenceHash;
+        bytes32 sellerEvidenceHash;
         bool buyerReceived;
         bool sellerDelivered;
         Status status;
@@ -40,19 +46,38 @@ contract TOJOEscrow is ReentrancyGuard {
     error DeadlinePassed();
     error ReviewPeriodExpired();
     error ReviewPeriodActive();
+    error EmptyEvidence();
+    error BackupArbitrationNotReady();
 
     event EscrowCreated(uint256 indexed escrowId, address indexed buyer, address indexed seller, address token, uint256 amount, uint64 deliveryDeadline, uint64 reviewPeriod);
     event DeliveryMarked(uint256 indexed escrowId, uint64 deliveredAt);
     event BuyerReceiptConfirmed(uint256 indexed escrowId);
-    event DisputeOpened(uint256 indexed escrowId, address indexed openedBy);
+    event DisputeOpened(uint256 indexed escrowId, address indexed openedBy, uint64 disputedAt);
+    event DisputeEvidenceSubmitted(uint256 indexed escrowId, address indexed submittedBy, bytes32 evidenceHash);
     event EscrowReleased(uint256 indexed escrowId, address indexed recipient, uint256 amount);
     event EscrowRefunded(uint256 indexed escrowId, address indexed recipient, uint256 amount);
-    event DisputeResolved(uint256 indexed escrowId, bool releaseToSeller);
+    event DisputeResolved(uint256 indexed escrowId, address indexed resolver, bool releaseToSeller);
 
     /// @notice Buyer creates and funds an escrow after approving the token transfer.
-    function createEscrow(address seller, address arbitrator, IERC20 token, uint256 amount, uint64 deliveryDeadline, uint64 reviewPeriod) external nonReentrant returns (uint256 escrowId) {
-        if (seller == address(0) || arbitrator == address(0) || address(token) == address(0)) revert InvalidAddress();
-        if (seller == msg.sender || arbitrator == msg.sender || arbitrator == seller) revert InvalidAddress();
+    /// @param backupArbitrator A separate fallback arbitrator, eligible after the primary's response window.
+    function createEscrow(
+        address seller,
+        address arbitrator,
+        address backupArbitrator,
+        IERC20 token,
+        uint256 amount,
+        uint64 deliveryDeadline,
+        uint64 reviewPeriod
+    ) external nonReentrant returns (uint256 escrowId) {
+        if (
+            seller == address(0) || arbitrator == address(0) ||
+            backupArbitrator == address(0) || address(token) == address(0)
+        ) revert InvalidAddress();
+        if (
+            seller == msg.sender || arbitrator == msg.sender ||
+            backupArbitrator == msg.sender || arbitrator == seller ||
+            backupArbitrator == seller || arbitrator == backupArbitrator
+        ) revert InvalidAddress();
         if (amount == 0) revert InvalidAmount();
         if (deliveryDeadline <= block.timestamp) revert InvalidDeadline();
         if (reviewPeriod == 0) revert InvalidReviewPeriod();
@@ -62,17 +87,20 @@ contract TOJOEscrow is ReentrancyGuard {
             buyer: msg.sender,
             seller: seller,
             arbitrator: arbitrator,
+            backupArbitrator: backupArbitrator,
             token: token,
             amount: amount,
             deliveryDeadline: deliveryDeadline,
             reviewPeriod: reviewPeriod,
             deliveredAt: 0,
+            disputedAt: 0,
+            buyerEvidenceHash: bytes32(0),
+            sellerEvidenceHash: bytes32(0),
             buyerReceived: false,
             sellerDelivered: false,
             status: Status.Funded
         });
 
-        // Reject fee-on-transfer tokens: the contract must receive the exact agreed amount.
         uint256 balanceBefore = token.balanceOf(address(this));
         token.safeTransferFrom(msg.sender, address(this), amount);
         if (token.balanceOf(address(this)) - balanceBefore != amount) revert InvalidAmount();
@@ -80,8 +108,7 @@ contract TOJOEscrow is ReentrancyGuard {
         emit EscrowCreated(escrowId, msg.sender, seller, address(token), amount, deliveryDeadline, reviewPeriod);
     }
 
-    /// @notice Seller confirms dispatch/delivery. This is an assertion, not independent proof.
-    /// @dev Payment is not released unless the buyer has also confirmed receipt.
+    /// @notice Seller confirms delivery. This is an assertion, not independent proof.
     function markDelivered(uint256 escrowId) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.seller) revert Unauthorized();
@@ -93,12 +120,10 @@ contract TOJOEscrow is ReentrancyGuard {
         e.deliveredAt = uint64(block.timestamp);
         e.status = Status.Delivered;
         emit DeliveryMarked(escrowId, e.deliveredAt);
-
         _releaseIfBothConfirmed(escrowId, e);
     }
 
     /// @notice Buyer confirms that the product/service has been received.
-    /// @dev May be called before or after the seller's delivery confirmation.
     function confirmReceipt(uint256 escrowId) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer) revert Unauthorized();
@@ -107,12 +132,11 @@ contract TOJOEscrow is ReentrancyGuard {
 
         e.buyerReceived = true;
         emit BuyerReceiptConfirmed(escrowId);
-
         _releaseIfBothConfirmed(escrowId, e);
     }
 
-    /// @notice Either party may open a dispute after seller delivery is marked.
-    /// @dev Buyer must dispute within the review period; seller may escalate after it if buyer is silent.
+    /// @notice Either party can open a dispute after at least one party has confirmed.
+    /// @dev Buyer has the review period after seller delivery; seller can escalate after it expires.
     function openDispute(uint256 escrowId) external {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer && msg.sender != e.seller) revert Unauthorized();
@@ -127,10 +151,27 @@ contract TOJOEscrow is ReentrancyGuard {
             revert ReviewPeriodActive();
         }
         e.status = Status.Disputed;
-        emit DisputeOpened(escrowId, msg.sender);
+        e.disputedAt = uint64(block.timestamp);
+        emit DisputeOpened(escrowId, msg.sender, e.disputedAt);
     }
 
-    /// @notice Buyer may reclaim funds if seller did not mark delivery by deadline.
+    /// @notice Either party can anchor evidence by submitting its content hash while a dispute is open.
+    /// @dev Store the actual evidence off-chain; never put private personal data directly on-chain.
+    function submitEvidence(uint256 escrowId, bytes32 evidenceHash) external {
+        Escrow storage e = _getEscrow(escrowId);
+        if (msg.sender != e.buyer && msg.sender != e.seller) revert Unauthorized();
+        if (e.status != Status.Disputed) revert InvalidStatus();
+        if (evidenceHash == bytes32(0)) revert EmptyEvidence();
+
+        if (msg.sender == e.buyer) {
+            e.buyerEvidenceHash = evidenceHash;
+        } else {
+            e.sellerEvidenceHash = evidenceHash;
+        }
+        emit DisputeEvidenceSubmitted(escrowId, msg.sender, evidenceHash);
+    }
+
+    /// @notice Buyer may reclaim funds if seller missed the deadline and neither party confirmed.
     function refundAfterDeadline(uint256 escrowId) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
         if (msg.sender != e.buyer) revert Unauthorized();
@@ -141,11 +182,21 @@ contract TOJOEscrow is ReentrancyGuard {
         emit EscrowRefunded(escrowId, e.buyer, e.amount);
     }
 
-    /// @notice The named arbitrator resolves a dispute in favor of buyer or seller.
+    /// @notice Primary arbitrator can resolve immediately; backup can resolve after seven days.
     function resolveDispute(uint256 escrowId, bool releaseToSeller) external nonReentrant {
         Escrow storage e = _getEscrow(escrowId);
-        if (msg.sender != e.arbitrator) revert Unauthorized();
         if (e.status != Status.Disputed) revert InvalidStatus();
+
+        if (msg.sender == e.arbitrator) {
+            // Primary arbitrator is authorized immediately.
+        } else if (msg.sender == e.backupArbitrator) {
+            if (block.timestamp < uint256(e.disputedAt) + BACKUP_ARBITRATION_DELAY) {
+                revert BackupArbitrationNotReady();
+            }
+        } else {
+            revert Unauthorized();
+        }
+
         if (releaseToSeller) {
             _release(escrowId, e);
         } else {
@@ -153,15 +204,15 @@ contract TOJOEscrow is ReentrancyGuard {
             e.token.safeTransfer(e.buyer, e.amount);
             emit EscrowRefunded(escrowId, e.buyer, e.amount);
         }
-        emit DisputeResolved(escrowId, releaseToSeller);
+        emit DisputeResolved(escrowId, msg.sender, releaseToSeller);
     }
 
-    function getEscrow(uint256 escrowId) external view returns (Escrow memory) { return _getEscrow(escrowId); }
+    function getEscrow(uint256 escrowId) external view returns (Escrow memory) {
+        return _getEscrow(escrowId);
+    }
 
     function _releaseIfBothConfirmed(uint256 escrowId, Escrow storage e) internal {
-        if (e.buyerReceived && e.sellerDelivered) {
-            _release(escrowId, e);
-        }
+        if (e.buyerReceived && e.sellerDelivered) _release(escrowId, e);
     }
 
     function _release(uint256 escrowId, Escrow storage e) internal {
